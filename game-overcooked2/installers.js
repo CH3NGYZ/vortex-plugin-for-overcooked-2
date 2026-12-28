@@ -24,16 +24,55 @@ const MAP_ROOT = 'BepInEx/plugins/OC2DIYLevel/levels';
 const PLUGIN_ROOT = 'BepInEx/plugins';
 
 function archiveFiles(files) {
-  return files.filter((file) => !/[\\/]$/.test(file)).map((source) => {
-    const relative = source.replace(/\\/g, '/');
+  const entries = files.map((source) => {
+    const directory = /[\\/]$/.test(source);
+    const relative = source.replace(/\\/g, '/').replace(/\/$/, '');
     const parts = relative.split('/');
     if (parts.some((part) => !part || part === '.' || part === '..'
       || /[<>:"|?*\x00-\x1f]/.test(part) || /[. ]$/.test(part)
       || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) {
       throw new Error('Unsafe archive path: ' + source);
     }
-    return { source, relative, parts };
-  }).filter((file) => file.parts[0] !== '__MACOSX' && !file.parts.includes('.DS_Store'));
+    return { source, relative, parts, directory };
+  });
+  const names = new Map();
+  for (const entry of entries) {
+    const key = entry.relative.toLowerCase();
+    if (names.has(key) && (!entry.directory || !names.get(key))) {
+      throw new Error('Conflicting archive destination: ' + entry.source);
+    }
+    names.set(key, entry.directory);
+  }
+  for (const entry of entries) {
+    for (let length = 1; length < entry.parts.length; length += 1) {
+      if (names.get(entry.parts.slice(0, length).join('/').toLowerCase()) === false) {
+        throw new Error('Conflicting archive destination: ' + entry.source);
+      }
+    }
+  }
+  return entries.filter((file) => !file.directory && !file.parts.includes('__MACOSX')
+    && !/^(?:\.DS_Store|\._.*|Thumbs\.db)$/i.test(file.parts.at(-1)));
+}
+
+function isDocumentation(file) {
+  return /^(?:readme|license|licence|changelog|changes|copying)(?:[-_ ][\w -]+)?(?:\.(?:txt|md|rst|html?|pdf))?$/i
+    .test(file.parts.at(-1));
+}
+
+function filesUnderRoot(entries, root) {
+  const prefix = root.toLowerCase();
+  const outside = entries.filter((file) => !file.relative.toLowerCase().startsWith(prefix));
+  if (outside.some((file) => !isDocumentation(file))) {
+    throw new Error('Conflicting archive roots. Split the package first.');
+  }
+  return entries.filter((file) => file.relative.toLowerCase().startsWith(prefix));
+}
+
+function archiveDirectoryName(archivePath, extractedPath) {
+  const name = path.posix.basename((archivePath || extractedPath || '').replace(/\\/g, '/'))
+    .replace(/\.installing$/i, '').replace(/\.(?:zip|7z|rar)$/i, '');
+  archiveFiles([name]);
+  return name;
 }
 
 function copyInstructions(files, type) {
@@ -54,68 +93,123 @@ function mapSets(entries) {
   if (entries.some((file) => /\.(dll|exe|so|dylib)$/i.test(file.relative))) {
     return [];
   }
+  const sets = mapCandidates(entries);
+  if (sets.length === 0) {
+    return sets;
+  }
+  const layouts = new Set();
+  for (const set of sets) {
+    const parts = set.root.split('/');
+    const index = parts.findIndex((part) => /^(bepinex|plugins|oc2diylevel|levels)$/i.test(part));
+    if (index >= 0 && !/^(?:(?:(?:bepinex\/)?plugins\/)?oc2diylevel\/)?levels\/[^/]+$/i
+      .test(parts.slice(index).join('/'))) {
+      throw new Error('Conflicting map root. Use OC2DIYLevel/levels/<map-set> for a deployed layout.');
+    }
+    if (set.root === '.' && entries.some((file) =>
+      /^(?:bepinex|plugins|oc2diylevel|levels|doorstop_config\.ini|\.doorstop_version)$/i.test(file.parts[0]))) {
+      throw new Error('Conflicting map roots. The loose map contains a separate deployed layout.');
+    }
+    layouts.add(index < 0 ? '' : path.posix.dirname(set.root).toLowerCase());
+  }
+  if (layouts.size !== 1) {
+    throw new Error('Conflicting map roots. Split loose and deployed map layouts first.');
+  }
+  if (entries.some((file) => !isDocumentation(file) && !sets.some((set) =>
+    set.root === '.' || file.relative.toLowerCase().startsWith(set.root.toLowerCase() + '/')))) {
+    throw new Error('Conflicting archive roots. The map package contains files outside its map sets.');
+  }
+  return sets;
+}
+
+function isLoaderInfo(file) {
+  return /^info/i.test(file.parts.at(-1));
+}
+
+function mapCandidates(entries) {
   const setsByRoot = new Map();
-  for (const info of entries.filter((file) => /^info/i.test(path.posix.basename(file.relative)))) {
+  for (const info of entries.filter(isLoaderInfo)) {
     const root = path.posix.dirname(info.relative);
     const key = root.toLowerCase();
     const set = setsByRoot.get(key) || { root, infoFiles: [] };
     set.infoFiles.push(info);
     setsByRoot.set(key, set);
   }
-  return [...setsByRoot.values()].filter((set) => entries.some((file) =>
-    path.posix.dirname(file.relative).toLowerCase() === set.root.toLowerCase()
-      && path.posix.extname(file.relative) === ''
-      && !/^info/i.test(path.posix.basename(file.relative))));
+  // Detect on ModManager's info/info_ convention, plus the supported info.bundle-style names.
+  // Validate all info* siblings: DIYLevel itself may try any one of them.
+  return [...setsByRoot].filter(([key, set]) =>
+    set.infoFiles.some((info) => /^info(?:$|[_.])/i.test(info.parts.at(-1)))
+    && entries.some((file) => path.posix.dirname(file.relative).toLowerCase() === key
+      && path.posix.extname(file.relative) === '' && !isLoaderInfo(file) && !isDocumentation(file)))
+    .map(([, set]) => set);
 }
 
-function pluginFiles(entries) {
-  const dlls = entries.filter((file) => /\.dll$/i.test(file.relative));
-  if (dlls.length === 0) {
+function isDll(file) {
+  return /\.dll$/i.test(file.relative);
+}
+
+function pluginLayout(entries) {
+  if (!entries.some(isDll)) {
     return undefined;
   }
-  if (entries.some((file) => /^(winhttp|version|doorstop.*|bepinex)\.dll$/i.test(path.posix.basename(file.relative))
+  if (entries.some((file) => /^(winhttp|version|doorstop.*|bepinex)\.dll$/i.test(file.parts.at(-1))
     || /(^|\/)bepinex\/(?!plugins\/)/i.test(file.relative)
-    || /(^|\/)doorstop_config\.ini$/i.test(file.relative))) {
+    || /(^|\/)(?:doorstop_config\.ini|\.doorstop_version)$/i.test(file.relative))) {
     throw new Error('Install the BepInEx loader, patchers and configuration separately. Use a plugin-only package.');
   }
-  const roots = new Map();
-  for (const file of dlls) {
-    const index = file.parts.findIndex((part) => /^plugins$/i.test(part));
-    const root = index < 0 ? '' : file.parts.slice(0, index + 1).join('/') + '/';
-    const key = root.toLowerCase();
-    if (!roots.has(key)) {
-      roots.set(key, root);
+  const roots = new Set();
+  for (const file of entries.filter((entry) => !isDocumentation(entry))) {
+    const index = file.parts.slice(0, -1).findIndex((part, depth) => /^bepinex$/i.test(part)
+      || (/^plugins$/i.test(part) && (depth === 0 || isDll(file))));
+    if (index >= 0) {
+      const length = /^bepinex$/i.test(file.parts[index]) ? index + 2 : index + 1;
+      roots.add(file.parts.slice(0, length).join('/').toLowerCase() + '/');
     }
   }
-  if (roots.size !== 1) {
+  if (roots.size > 1) {
     throw new Error('The archive mixes plugin roots. Split the package first.');
   }
-  const root = [...roots.values()][0];
-  const normalizedRoot = root.toLowerCase();
-  return entries.filter((file) => file.relative.toLowerCase().startsWith(normalizedRoot))
-    .map((file) => ({ ...file, destination: PLUGIN_ROOT + '/' + file.relative.slice(root.length) }));
+  const root = [...roots][0] || '';
+  const payload = filesUnderRoot(entries, root);
+  const maps = mapCandidates(entries);
+  const names = new Set(payload.map((file) => file.relative.toLowerCase()));
+  if (maps.some((set) => {
+    const match = /^((?:.*\/)?oc2diylevel)\/levels\/[^/]+$/i.exec(set.root);
+    return !match || !names.has(match[1].toLowerCase() + '/oc2diylevel.dll');
+  })) {
+    throw new Error('The archive mixes plugins and map roots. Split the package first.');
+  }
+
+  // As in ModManager, give mixed loose payloads their own folder. Single directories
+  // already have a namespace, and archives of only root DLLs can deploy directly.
+  const layoutFiles = payload.filter((entry) => !isDocumentation(entry));
+  const singleDirectory = layoutFiles.every((file) => file.parts.length > 1)
+    && new Set(layoutFiles.map((file) => file.parts[0].toLowerCase())).size === 1;
+  const onlyRootDlls = layoutFiles.every((file) => file.parts.length === 1 && isDll(file));
+  const stripParts = root === '' ? 0 : root.split('/').length - 1;
+  return { payload, stripParts, needsDirectory: stripParts === 0 && !singleDirectory && !onlyRootDlls };
 }
 
 function frameworkFiles(entries) {
-  const core = entries.find((file) => file.relative.toLowerCase().endsWith('/bepinex/core/bepinex.dll')
-    || file.relative.toLowerCase() === 'bepinex/core/bepinex.dll');
-  if (core === undefined) {
+  const cores = entries.filter((file) => /(?:^|\/)bepinex\/core\/bepinex\.dll$/i.test(file.relative));
+  const prefixes = cores.map((file) => file.relative.slice(0, -FRAMEWORK_CORE.length))
+    .filter((prefix) => requiredIsPresent(entries,
+      new Set(FRAMEWORK_REQUIRED.map((required) => prefix + required))));
+  if (prefixes.length === 0) {
     return undefined;
   }
-  const coreIndex = core.parts.findIndex((part) => part.toLowerCase() === 'bepinex');
-  const prefix = core.parts.slice(0, coreIndex).join('/');
-  const prefixPath = prefix ? prefix + '/' : '';
-  const required = new Set(FRAMEWORK_REQUIRED.map((file) => prefixPath + file));
-  if (!requiredIsPresent(entries, required)) {
-    return undefined;
+  if (prefixes.length !== 1) {
+    throw new Error('Conflicting framework roots. Install one framework package at a time.');
   }
-  const frameworkEntries = prefixPath
-    ? entries.filter((file) => file.relative.toLowerCase().startsWith(prefixPath.toLowerCase()))
-    : entries;
-  return frameworkEntries.map((file) => ({
-    ...file,
-    destination: file.relative.slice(prefixPath.length),
+  const prefix = prefixes[0];
+  const framework = filesUnderRoot(entries, prefix).map((file) => ({
+    ...file, destination: file.relative.slice(prefix.length),
   }));
+  if (framework.some((file) => !/^bepinex\//i.test(file.destination)
+    && !FRAMEWORK_REQUIRED.some((required) => required.toLowerCase() === file.destination.toLowerCase())
+    && !isDocumentation(file))) {
+    throw new Error('Conflicting framework payload. Keep the loader and BepInEx tree together.');
+  }
+  return framework;
 }
 
 function requiredIsPresent(entries, required) {
@@ -174,6 +268,11 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
     throw new Error('Expected a DIYLevel map-set with an info* bundle and a sibling content bundle.');
   }
   const outputs = [];
+  const mapNames = new Set();
+  // Match ModManager's closest-info-directory ownership for nested map sets.
+  const orderedSets = [...sets].sort((left, right) => right.root.length - left.root.length);
+  const owners = new Map(entries.map((file) => [file.source, orderedSets.find((set) =>
+    set.root === '.' || file.relative.toLowerCase().startsWith(set.root.toLowerCase() + '/'))]));
   for (const set of sets) {
     for (const info of set.infoFiles) {
       const handle = await fs.promises.open(path.join(destinationPath, ...info.relative.split('/')), 'r');
@@ -188,15 +287,17 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
       }
     }
     const name = set.root === '.'
-      ? path.basename(archivePath || destinationPath).replace(/(?:\.(?:zip|7z|rar)|\.installing)$/i, '')
+      ? archiveDirectoryName(archivePath, destinationPath)
       : path.posix.basename(set.root);
-    archiveFiles([name]);
+    if (mapNames.has(name.toLowerCase())) {
+      throw new Error('Conflicting map-set destination: ' + name);
+    }
+    mapNames.add(name.toLowerCase());
     if (/^(levels|plugins|bepinex|oc2diylevel)$/i.test(name)) {
       throw new Error('Give the map-set its own named directory or a descriptive archive name.');
     }
     const prefix = set.root === '.' ? '' : set.root + '/';
-    const normalizedPrefix = prefix.toLowerCase();
-    for (const file of entries.filter((entry) => entry.relative.toLowerCase().startsWith(normalizedPrefix))) {
+    for (const file of entries.filter((entry) => owners.get(entry.source) === set)) {
       outputs.push({ ...file, destination: MAP_ROOT + '/' + name + '/' + file.relative.slice(prefix.length) });
     }
   }
@@ -245,18 +346,23 @@ async function installFramework(files, destinationPath, gameId, progress, choice
 }
 
 function testPlugins(files, gameId) {
-  const supported = gameId === GAME_ID && pluginFiles(archiveFiles(files)) !== undefined;
+  const supported = gameId === GAME_ID && pluginLayout(archiveFiles(files)) !== undefined;
   return Promise.resolve({ supported, requiredFiles: [] });
 }
 
-function installPlugins(files, destinationPath, gameId) {
+function installPlugins(files, destinationPath, gameId, progress, choices, unattended, archivePath) {
   if (gameId !== GAME_ID) {
     throw new Error('Unsupported game.');
   }
-  const outputs = pluginFiles(archiveFiles(files));
-  if (outputs === undefined) {
+  const layout = pluginLayout(archiveFiles(files));
+  if (layout === undefined) {
     throw new Error('Expected a BepInEx plugin DLL package.');
   }
+  const target = layout.needsDirectory
+    ? PLUGIN_ROOT + '/' + archiveDirectoryName(archivePath, destinationPath) : PLUGIN_ROOT;
+  const outputs = layout.payload.map((file) => ({
+    ...file, destination: target + '/' + file.parts.slice(layout.stripParts).join('/'),
+  }));
   return Promise.resolve({ instructions: copyInstructions(outputs, PLUGIN_TYPE) });
 }
 

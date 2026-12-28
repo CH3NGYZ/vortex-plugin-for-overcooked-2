@@ -20,7 +20,7 @@
 5. 在 Games 中搜索 `Overcooked 2` 并选择 Manage。Steam 自动发现使用 App ID `728880`。自动发现失败时，使用游戏菜单中的手动定位功能，选择包含 `Overcooked2.exe` 和 `Overcooked2_Data\globalgamemanagers` 的游戏根目录。
 6. 在该游戏下导入自己的插件或地图归档，安装、启用后执行 Deploy Mods。通过禁用并再次部署验证移除行为。
 
-运行文件直接使用 CommonJS JavaScript。用户加载扩展只需复制这三个文件，开发验证使用 Node.js，无需安装 npm 依赖或执行构建。
+运行文件直接使用 CommonJS JavaScript。手动加载时复制上述四个文件即可；开发验证使用 Node.js，无需安装 npm 依赖或执行构建。
 
 ## 标识与本机核对
 
@@ -51,7 +51,7 @@
 
 标准 ZIP 不需要额外安装脚本。扩展让用户显式下载并导入官方归档，不会在后台静默联网下载。[BepInEx v5.4.23.5 release](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
 
-Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果需要游戏内验证。地图检查采用本地 DIYLevel 0.10/0.11 加载代码中 `levels` 子目录和 `info*` AssetBundle 的约定。本机地图目录当前为空，自动测试使用合成文件。
+Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果需要游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
 
 ## 支持的包结构
 
@@ -80,13 +80,16 @@ BepInEx/core/BepInEx.Preloader.dll
 | `plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
 | `BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
 | `Release/BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
+| `WeekendTools.zip` 根部的 `Tools.dll` 和 `assets/data.json` | `BepInEx/plugins/WeekendTools/Tools.dll` 和 `BepInEx/plugins/WeekendTools/assets/data.json` |
 | `OC2DIYLevel/OC2DIYLevel.dll` 与 `OC2DIYLevel/common` | 保留整个 `OC2DIYLevel` 目录，作为独立插件安装 |
 
-以 `plugins` 为根的包只复制该目录内的内容，外层 README 等文件被忽略。裸 DLL 包保留原有相对目录和随附资源。完整 BepInEx、本体配置、已识别的 Doorstop 文件以及混合多个插件根目录的包会收到错误提示，需由用户先按作者说明单独整理。DLL 检测用于选择安装方式，用户需自行确认 MOD 的来源及适用游戏。
+安装器根据 ZIP 的内容决定目标，文件名只用于给混合散装包命名。只含根部 DLL 的包直接部署到 `BepInEx/plugins`；单一普通目录按原层级保留；有不同顶层目录或 DLL 与散装资源混放时，用归档名创建独立子目录，保留其中的相对路径。说明文档不参与布局判定。
+
+带 `plugins/` 或 `BepInEx/plugins/` 部署前缀的包只复制该前缀内的内容，不重复套目录；外层说明文档与系统打包杂项不影响识别。混合多个部署根、包含 `BepInEx/config` 或 `patchers` 的非框架包会被拒绝，不会只部署其中一部分。DLL 检测用于选择安装方式，不验证插件的 BepInEx 元数据；请确认 MOD 的来源及适用游戏。
 
 ### DIYLevel 地图集
 
-最小地图集由同一目录中的 `info*` 和另一个无扩展名内容文件组成，例如以下合成目录。
+最小地图集由同一目录中的 `info`（或 `info_…`、`info.bundle` 一类文件）和另一个无扩展名内容文件组成，例如下列目录。
 
 ```text
 Weekend/
@@ -96,7 +99,7 @@ Weekend/
     └── data
 ```
 
-地图检测按 DIYLevel 的 `GetFiles("info*")` 约定识别文件，包括 `info.bundle` 这类带扩展名的名称，并要求同级存在无扩展名内容文件。Vortex 安装时会检查该目录下每个 `info*` 文件的 Unity AssetBundle 签名，签名失败则终止安装。普通说明文件可能先通过文件名结构检测，但不会通过签名检查。含 DLL、EXE、SO 或 DYLIB 的包、只有 `levels/` 或只有 README 的结构会被排除。
+只含 `information`、README 等普通文件的目录不会被认作地图集。DIYLevel 在游戏内会扫描 `info*` 并尝试加载第一份匹配文件；因此确认候选地图目录后，安装器会检查其中每个 `info*` 的 Unity AssetBundle 签名。遇到普通说明文件或损坏的签名会拒绝安装，避免游戏误读。含 DLL 的完整 `OC2DIYLevel` 插件包保留自带的 `levels` 子树，不当地图单独搬运；其他插件与地图混放、仅有 `levels/` 或仅有 README 的归档不按地图部署。
 
 | 归档结构 | 地图集目标 |
 | --- | --- |
@@ -123,9 +126,9 @@ node --check tests/extension.test.js
 node --test tests/extension.test.js
 ```
 
-测试通过入口函数捕获游戏和安装器注册，并覆盖 manifest、两种数字 ID 的映射、Steam 查询参数、手动定位标记、独立依赖提示、裸 DLL、带目录插件、大小写混合的插件根目录、多种地图包装、带扩展名的 `info*` 文件、多地图集、所有 `info*` 签名、误判排除、路径安全与目标冲突。测试临时文件在仓库根目录的 `TMP/` 下创建，并在测试结束时清理。
+测试从扩展入口捕获游戏和安装器注册，按优先级验证选择结果、MOD 类型与完整部署路径。覆盖框架、裸 DLL、单目录插件、显式部署前缀、混合散装包、不同地图包装与合辑，以及未知包、路径穿越和目录冲突的拒绝行为。测试临时文件在仓库根目录的 `TMP/` 下创建，并在测试结束时清理。
 
-当前交付的验证范围为已安装 API 的只读核对、JavaScript 语法和离线回归。复制加载、Vortex 实际安装与部署、禁用后移除以及游戏内地图加载，留待用户在本地验收。
+当前验证覆盖 Vortex 2.12.0 安装器调用参数、JavaScript 语法、离线回归，以及本地插件发布 ZIP 和 DIYLevel 样本的离线落盘。Vortex 客户端实际加载、部署、禁用后移除以及游戏内地图加载仍需实机验收。
 
 ## 图片与正式分发
 

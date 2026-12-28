@@ -67,20 +67,45 @@ function register(apiOverrides = {}, gamePath = 'C:/Games/Overcooked! 2') {
   return { game: games[0], handlers, modTypes, notifications };
 }
 
-async function installMap(files, archiveName = 'Weekend.zip', contents = {}) {
+async function installExtracted(install, files, archiveName, fileContents) {
   fs.mkdirSync(testTempRoot, { recursive: true });
   const extracted = fs.mkdtempSync(path.join(testTempRoot, 'oc2-vortex-test-'));
   try {
     for (const file of files.filter((name) => !/[\\/]$/.test(name))) {
       const target = path.join(extracted, ...slash(file).split('/'));
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, contents[file] || Buffer.from('UnityFS\0synthetic-test-data'));
+      fs.writeFileSync(target, fileContents(file));
     }
-    return await installers.installMaps(files, extracted, 'overcooked2', undefined, undefined,
+    return await install(files, extracted, installers.GAME_ID, undefined, undefined,
       undefined, path.join(testTempRoot, archiveName));
   } finally {
     fs.rmSync(extracted, { recursive: true, force: true });
   }
+}
+
+const unityBundle = Buffer.from('UnityFS\0synthetic-test-data');
+
+function installMap(files, archiveName = 'Weekend.zip', contents = {}) {
+  return installExtracted(installers.installMaps, files, archiveName,
+    (file) => contents[file] ?? unityBundle);
+}
+
+async function selectInstaller(files, archiveName = 'Weekend.zip', gameId = installers.GAME_ID) {
+  const { handlers } = register();
+  for (const handler of handlers.sort((left, right) => left.priority - right.priority)) {
+    if ((await handler.supports(files, gameId, archiveName)).supported) {
+      return handler;
+    }
+  }
+  return undefined;
+}
+
+async function installRegistered(files, archiveName = 'Weekend.zip') {
+  const handler = await selectInstaller(files, archiveName);
+  assert.ok(handler, 'the OC2 extension must select an installer');
+  const result = await installExtracted(handler.install, files, archiveName,
+    (file) => /\.dll$/i.test(file) ? x86Pe() : unityBundle);
+  return { handler: handler.id, ...result };
 }
 
 function destinations(result) {
@@ -123,22 +148,9 @@ function writeSetupGame(rootPath, hookContents = x86Pe()) {
   }
 }
 
-async function installFramework(files, archiveName = 'BepInEx_win_x86_5.4.23.5.zip', contents = {}) {
-  fs.mkdirSync(testTempRoot, { recursive: true });
-  const extracted = fs.mkdtempSync(path.join(testTempRoot, 'oc2-vortex-framework-'));
-  try {
-    for (const file of files.filter((name) => !/[\\/]$/.test(name))) {
-      const target = path.join(extracted, ...slash(file).split('/'));
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const fallback = /\.dll$/i.test(file) ? x86Pe() : Buffer.from('synthetic framework file');
-      const fileContents = Object.prototype.hasOwnProperty.call(contents, file) ? contents[file] : fallback;
-      fs.writeFileSync(target, fileContents);
-    }
-    return await installers.installFramework(files, extracted, 'overcooked2', undefined,
-      undefined, undefined, path.join(testTempRoot, archiveName));
-  } finally {
-    fs.rmSync(extracted, { recursive: true, force: true });
-  }
+function installFramework(files, archiveName = 'BepInEx_win_x86_5.4.23.5.zip', contents = {}) {
+  return installExtracted(installers.installFramework, files, archiveName,
+    (file) => contents[file] ?? (/\.dll$/i.test(file) ? x86Pe() : 'synthetic framework file'));
 }
 
 test('runtime manifest has the Nexus numeric ID and required local metadata', () => {
@@ -291,13 +303,16 @@ test('DIYLevel info* bundle names with extensions are accepted', async () => {
   ]);
 });
 
-test('every info* bundle in one set is validated before copying it once', async () => {
+test('every info* bundle the loader could open is validated before copying the set once', async () => {
   const files = ['Set/info', 'Set/info_2', 'Set/kitchen'];
   const detection = await installers.testMaps(files, 'overcooked2');
   assert.deepEqual(detection.requiredFiles, ['Set/info', 'Set/info_2']);
   assert.equal((await installMap(files)).instructions.filter((instruction) => instruction.type === 'copy').length, 3);
   await assert.rejects(installMap(files, 'Set.zip', { 'Set/info_2': 'plain text' }),
     /not a Unity AssetBundle: .*info_2/);
+  await assert.rejects(installMap([...files, 'Set/information.txt'], 'Set.zip', {
+    'Set/information.txt': 'plain text',
+  }), /not a Unity AssetBundle: .*information\.txt/);
 });
 
 test('info* candidates with non-AssetBundle contents are rejected during installation', async () => {
@@ -311,7 +326,8 @@ test('ordinary mods, JSON, empty levels and documentation do not match the map i
   for (const files of [
     ['Mod.dll'], ['OC2DIYLevel.dll', 'common'], ['Mod/info', 'Mod/content', 'Mod/Mod.dll'],
     ['Set/info.json', 'Set/map.json'], ['Set/info.bundle'],
-    ['levels/'], ['Set/info'], ['Set/info', 'Set/readme.txt'], ['README.md'],
+    ['levels/'], ['Set/info'], ['Set/info', 'Set/readme.txt'], ['Set/info', 'Set/README'],
+    ['Set/information', 'Set/kitchen'], ['README.md'],
   ]) {
     assert.equal((await installers.testMaps(files, 'overcooked2')).supported, false, files.join(', '));
   }
@@ -420,7 +436,7 @@ test('loader archives and mixed plugin roots produce an actionable error', () =>
     ['BepInEx/plugins/Mod.dll', 'Other.dll'],
     ['A/plugins/One.dll', 'B/plugins/Two.dll'],
   ]) {
-    assert.throws(() => installers.testPlugins(files, 'overcooked2'), /separately|mixes plugin roots/);
+    assert.throws(() => installers.testPlugins(files, 'overcooked2'), /separately|mixes plugin roots|Conflicting archive roots/);
   }
 });
 
@@ -433,6 +449,187 @@ test('unsafe paths and case-insensitive file collisions are rejected', async () 
   assert.equal((await installers.testPlugins(['Set/info', 'Set/kitchen'], 'overcooked2')).supported, false);
   await assert.rejects(installers.installMaps([], '', 'anothergame'), /Unsupported game/);
   assert.throws(() => installers.installPlugins(['Mod.dll'], '', 'anothergame'), /Unsupported game/);
+});
+
+for (const prefix of ['', 'plugins/', 'BepInEx/plugins/', 'Release/v1/BepInEx/plugins/']) {
+  test('registered installer preserves plugin trees from ' + (prefix || 'bare package'), async () => {
+    const files = [prefix + 'OC2DIYLevel/OC2DIYLevel.dll', prefix + 'OC2DIYLevel/common',
+      prefix + 'OC2DIYLevel/assets/icons/icon.png', prefix + 'OC2DIYLevel/levels/Weekend/info',
+      prefix + 'OC2DIYLevel/levels/Weekend/kitchen'];
+    const result = await installRegistered(files);
+    assert.equal(result.handler, 'oc2-bepinex-plugins');
+    assert.deepEqual(destinations(result), [
+      'BepInEx/plugins/OC2DIYLevel/OC2DIYLevel.dll', 'BepInEx/plugins/OC2DIYLevel/common',
+      'BepInEx/plugins/OC2DIYLevel/assets/icons/icon.png',
+      'BepInEx/plugins/OC2DIYLevel/levels/Weekend/info',
+      'BepInEx/plugins/OC2DIYLevel/levels/Weekend/kitchen',
+    ]);
+    assert.deepEqual(result.instructions.filter((instruction) => instruction.type === 'copy')
+      .map((instruction) => instruction.source), files);
+  });
+}
+
+for (const prefix of ['', 'Release/v1/']) {
+  test('registered framework wins over bundled plugins from ' + (prefix || 'archive root'), async () => {
+    const payload = ['.doorstop_version', 'winhttp.dll', 'doorstop_config.ini',
+      'BepInEx/core/BepInEx.dll', 'BepInEx/core/BepInEx.Preloader.dll',
+      'BepInEx/plugins/MyMod/MyMod.dll', 'BepInEx/plugins/MyMod/assets/data'];
+    const result = await installRegistered(payload.map((file) => prefix + file));
+    assert.equal(result.handler, 'oc2-bepinex-framework');
+    assert.deepEqual(destinations(result), payload);
+  });
+}
+
+for (const prefix of ['', 'Release/', 'plugins/OC2DIYLevel/levels/',
+  'Release/v1/BepInEx/plugins/OC2DIYLevel/levels/']) {
+  test('registered map installer preserves set resources from ' + (prefix || 'archive root'), async () => {
+    const files = [prefix + 'Weekend/info', prefix + 'Weekend/kitchen',
+      prefix + 'Weekend/assets/textures/data'];
+    const result = await installRegistered(files);
+    assert.equal(result.handler, 'oc2-diylevel-maps');
+    assert.deepEqual(destinations(result), [
+      'BepInEx/plugins/OC2DIYLevel/levels/Weekend/info',
+      'BepInEx/plugins/OC2DIYLevel/levels/Weekend/kitchen',
+      'BepInEx/plugins/OC2DIYLevel/levels/Weekend/assets/textures/data',
+    ]);
+  });
+}
+
+test('registered plugin installer preserves single directory trees and root DLLs', async () => {
+  for (const files of [
+    ['MyMod/MyMod.dll', 'MyMod/assets/plugins/data'],
+    ['Wrapper/MyMod/MyMod.dll', 'Wrapper/MyMod/assets/data'],
+    ['One.dll', 'Two.dll'],
+  ]) {
+    const result = await installRegistered(files);
+    assert.equal(result.handler, 'oc2-bepinex-plugins');
+    assert.deepEqual(destinations(result), files.map((file) => 'BepInEx/plugins/' + file));
+  }
+});
+
+test('registered plugin installer isolates mixed loose resources under the archive name', async () => {
+  for (const files of [
+    ['MyMod.dll', 'settings.json', 'assets/plugins/data'],
+    ['One/One.dll', 'Two/Two.dll', 'assets/data'],
+  ]) {
+    const result = await installRegistered(files, 'My Mod.1.0.ZIP');
+    assert.equal(result.handler, 'oc2-bepinex-plugins');
+    assert.equal(result.instructions.at(-1).value, installers.PLUGIN_TYPE);
+    assert.deepEqual(destinations(result), files.map((file) => 'BepInEx/plugins/My Mod.1.0/' + file));
+  }
+  assert.deepEqual(destinations(await installers.installPlugins(['Mod.dll', 'data/file'],
+    'C:\\Staging\\Local.7z.installing', installers.GAME_ID)),
+  ['BepInEx/plugins/Local/Mod.dll', 'BepInEx/plugins/Local/data/file']);
+  assert.throws(() => installers.installPlugins(['Mod.dll', 'data/file'], '', installers.GAME_ID,
+    undefined, undefined, undefined, 'C:\\Downloads\\NUL.zip'), /Unsafe archive path/);
+});
+
+test('registered map installer uses the archive name for loose bundles', async () => {
+  const looseMap = await installRegistered(['info', 'kitchen', 'assets/data'], 'Holiday.zip');
+  assert.equal(looseMap.handler, 'oc2-diylevel-maps');
+  assert.deepEqual(destinations(looseMap), ['info', 'kitchen', 'assets/data']
+    .map((file) => 'BepInEx/plugins/OC2DIYLevel/levels/Holiday/' + file));
+});
+
+test('nested loose map sets use the closest info directory without duplicate copies', async () => {
+  const result = await installRegistered(['Outer/info', 'Outer/kitchen', 'Outer/assets/data',
+    'Outer/Inner/info', 'Outer/Inner/kitchen', 'Outer/Inner/assets/data']);
+  assert.deepEqual(destinations(result), [
+    'BepInEx/plugins/OC2DIYLevel/levels/Outer/info',
+    'BepInEx/plugins/OC2DIYLevel/levels/Outer/kitchen',
+    'BepInEx/plugins/OC2DIYLevel/levels/Outer/assets/data',
+    'BepInEx/plugins/OC2DIYLevel/levels/Inner/info',
+    'BepInEx/plugins/OC2DIYLevel/levels/Inner/kitchen',
+    'BepInEx/plugins/OC2DIYLevel/levels/Inner/assets/data',
+  ]);
+  assert.equal(new Set(destinations(result)).size, 6);
+});
+
+test('map sets with colliding destination names fail even when their filenames differ', async () => {
+  await assert.rejects(installRegistered(['One/Set/info_one', 'One/Set/kitchen_one',
+    'Two/set/info_two', 'Two/set/kitchen_two']), /Conflicting map-set destination/);
+  await assert.rejects(installRegistered(['info', 'kitchen', 'Weekend/info_nested',
+    'Weekend/kitchen_nested'], 'Weekend.zip'), /Conflicting map-set destination/);
+});
+
+test('loose map collections retain distinct sets across ordinary grouping folders', async () => {
+  const result = await installRegistered(['One/A/info', 'One/A/kitchen',
+    'Two/B/info', 'Two/B/kitchen']);
+  assert.deepEqual(destinations(result), [
+    'BepInEx/plugins/OC2DIYLevel/levels/A/info', 'BepInEx/plugins/OC2DIYLevel/levels/A/kitchen',
+    'BepInEx/plugins/OC2DIYLevel/levels/B/info', 'BepInEx/plugins/OC2DIYLevel/levels/B/kitchen',
+  ]);
+});
+
+test('unknown packages reach the registered rejection fallback', async () => {
+  for (const files of [[], ['README.md'], ['assets/data'], ['Set/info'],
+    ['Set/info.json', 'Set/map.json'], ['levels/']]) {
+    const handler = await selectInstaller(files);
+    assert.equal(handler.id, 'oc2-unsupported-package');
+    await assert.rejects(handler.install(), /Unsupported OC2 archive/);
+  }
+});
+
+test('registered selection rejects incompatible roots before a handler can deploy a subset', async () => {
+  const framework = ['.doorstop_version', 'winhttp.dll', 'doorstop_config.ini',
+    'BepInEx/core/BepInEx.dll', 'BepInEx/core/BepInEx.Preloader.dll'];
+  for (const files of [
+    ['BepInEx/plugins/Mod.dll', 'Other.dll'],
+    ['Mod.dll', 'BepInEx/plugins/Other/assets/data'],
+    ['Mod.dll', 'plugins/Other/assets/data'],
+    ['Release/plugins/Mod.dll', 'assets/data'],
+    ['Release/plugins/Mod.dll', 'Other/plugins/assets/data'],
+    ['A/plugins/One.dll', 'B/plugins/Two.dll'],
+    ['BepInEx/plugins/Mod.dll', 'BepInEx/config/settings.cfg'],
+    ['Mod.dll', 'levels/Set/info', 'levels/Set/kitchen'],
+    ['BepInEx/plugins/Mod.dll', 'BepInEx/plugins/OC2DIYLevel/levels/Set/info',
+      'BepInEx/plugins/OC2DIYLevel/levels/Set/kitchen'],
+    ['Set/info', 'Set/kitchen', 'unrelated/assets/data'],
+    ['Set/info', 'Set/kitchen', 'BepInEx/config/settings.cfg'],
+    ['info', 'kitchen', 'BepInEx/config/settings.cfg'],
+    ['Mod.dll', '.doorstop_version'],
+    ['Release/plugins/Mod.dll', 'README.dll'],
+    ['BepInEx/plugins/OC2DIYLevel/levels/Set/info',
+      'BepInEx/plugins/OC2DIYLevel/levels/Set/kitchen', 'Other/info', 'Other/kitchen'],
+    ['BepInEx/plugins/Other/levels/Set/info', 'BepInEx/plugins/Other/levels/Set/kitchen'],
+    ['BepInEx/config/Set/info', 'BepInEx/config/Set/kitchen'],
+    [...framework.map((file) => 'Release/' + file), 'Other.dll'],
+    [...framework, 'Other.dll'],
+    [...framework.map((file) => 'One/' + file), ...framework.map((file) => 'Two/' + file)],
+  ]) {
+    await assert.rejects(selectInstaller(files), /Conflicting|mixes|separately/,
+      files.join(', '));
+  }
+});
+
+test('registered installers reject unsafe directory entries and source collisions', async () => {
+  for (const file of ['../', '/absolute/', 'C:\\outside\\', 'Bad/../', 'NUL/', 'Bad//',
+    '__MACOSX/../unsafe/', 'Bad/file:stream/']) {
+    await assert.rejects(selectInstaller(['Mod.dll', file]), /Unsafe archive path/, file);
+  }
+  for (const files of [
+    ['Mod.dll', 'mod.dll'], ['Mod.dll', 'Mod.dll/data'], ['MyMod/', 'MyMod'],
+    ['Set/info', 'Set/kitchen', 'Set/kitchen/data'],
+  ]) {
+    await assert.rejects(selectInstaller(files), /Conflicting archive destination/);
+  }
+});
+
+test('documented wrappers ignore documentation and macOS metadata after validating paths', async () => {
+  const result = await installRegistered(['Release/BepInEx/plugins/Mod/Mod.dll',
+    'Release/BepInEx/plugins/Mod/assets/data', 'README.md',
+    '__MACOSX/Release/._Mod.dll', 'Release/Thumbs.db', 'Release/.DS_Store']);
+  assert.deepEqual(destinations(result), ['BepInEx/plugins/Mod/Mod.dll',
+    'BepInEx/plugins/Mod/assets/data']);
+  const maps = await installRegistered(['Release/Set/info', 'Release/Set/kitchen', 'README.txt']);
+  assert.deepEqual(destinations(maps), ['BepInEx/plugins/OC2DIYLevel/levels/Set/info',
+    'BepInEx/plugins/OC2DIYLevel/levels/Set/kitchen']);
+});
+
+test('wrapper traversal has no fixed depth limit', async () => {
+  const prefix = Array.from({ length: 40 }, (_, index) => 'Wrapper' + index).join('/') + '/';
+  const result = await installRegistered([prefix + 'BepInEx/plugins/Mod/Mod.dll']);
+  assert.deepEqual(destinations(result), ['BepInEx/plugins/Mod/Mod.dll']);
 });
 
 test.after(() => {
