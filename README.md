@@ -1,13 +1,108 @@
 # Vortex plugin for Overcooked! 2
 
-为 Vortex 提供《胡闹厨房 2》（Overcooked! 2）的支持。目标是读取 Vortex 中已配置的 Overcooked! 2 游戏分组，并在 Vortex 内导入和管理 MOD、地图等内容。
+为 Vortex 提供《胡闹厨房 2》（Overcooked! 2）的游戏发现、BepInEx 插件和 DIYLevel 地图集安装支持。
 
-## 目标
+## 手动加载
 
-- 识别 Vortex 中的 Overcooked! 2 游戏分组和安装位置
-- 导入并管理 Overcooked! 2 MOD
-- 管理地图内容及其相关文件
+1. 完全退出 Vortex。
+2. 将本仓库的整个 `game-overcooked2` 文件夹复制到 `%APPDATA%\Vortex\plugins\`。
+3. 确认最终结构如下，文件夹层级只出现一次。
 
-## 项目状态
+   ```text
+   %APPDATA%\Vortex\plugins\game-overcooked2\
+   ├── index.js
+   ├── info.json
+   └── installers.js
+   ```
 
-仓库已初始化，插件功能尚未实现。
+4. 启动 Vortex，在 Extensions 中确认 `Overcooked 2` 已启用。若切换了启用状态，按界面提示重启。
+5. 在 Games 中搜索 `Overcooked 2` 并选择 Manage。Steam 自动发现使用 App ID `728880`。自动发现失败时，使用游戏菜单中的手动定位功能，选择包含 `Overcooked2.exe` 和 `Overcooked2_Data\globalgamemanagers` 的游戏根目录。
+6. 在该游戏下导入自己的插件或地图归档，安装、启用后执行 Deploy Mods。通过禁用并再次部署验证移除行为。
+
+运行文件直接使用 CommonJS JavaScript。用户加载扩展只需复制这三个文件，开发验证使用 Node.js，无需安装 npm 依赖或执行构建。
+
+## 标识与本机核对
+
+| 字段 | 值 | 用途 |
+| --- | --- | --- |
+| 游戏注册 ID / Nexus domain | `overcooked2` | Vortex 游戏与安装器范围 |
+| Steam App ID | `728880` | Steam 自动发现、启动环境与商店详情 |
+| `info.json.gameId` | `5891`，JSON 数字 | Nexus 游戏条目 |
+| 扩展 ID | `game-overcooked2` | 本地扩展身份 |
+
+本次按已安装的 **Vortex 2.12.0** 核对了 `@nexusmods/vortex-api`、`registerGame`、`registerInstaller`、`GameStoreHelper.findByAppId`、扩展加载器与 manifest 解析器。Steam 本地 `appmanifest_728880.acf` 与实际游戏目录确认了上述必要文件。必要文件检查针对 Windows 游戏布局，BepInEx 与地图依赖检查在选择游戏之后进行。
+
+## 依赖
+
+- **BepInEx 本体**负责加载游戏插件。用户需按相应 MOD 作者说明，单独安装适合游戏版本的 BepInEx。扩展对 `BepInEx/core/BepInEx.dll` 做存在性检查。
+- **普通 MOD**以 BepInEx 插件 DLL 及其随附资源组成，部署根目录为游戏下的 `BepInEx/plugins`。
+- **DIYLevel**是地图内容所需的独立插件。其完整安装目录应为 `BepInEx/plugins/OC2DIYLevel`，其中至少包含 `OC2DIYLevel.dll` 与作者提供的 `common` 资源。其他随附依赖仍按作者说明配置。
+- **地图集**只提供关卡内容。地图安装器将其放到 `BepInEx/plugins/OC2DIYLevel/levels/<地图集名>`。
+
+管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性，实际版本兼容性与加载结果需要游戏内验证。地图检查采用本地 DIYLevel 0.10/0.11 加载代码中 `levels` 子目录和 `info*` AssetBundle 的约定。本机地图目录当前为空，自动测试使用合成文件。
+
+## 支持的包结构
+
+### BepInEx 插件
+
+下列路径均以游戏根目录为部署起点。
+
+| 归档中的文件 | 部署后的文件 |
+| --- | --- |
+| `MyMod.dll` | `BepInEx/plugins/MyMod.dll` |
+| `MyMod/MyMod.dll` 及其子目录资源 | `BepInEx/plugins/MyMod/MyMod.dll` 及同目录资源 |
+| `plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
+| `BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
+| `Release/BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
+| `OC2DIYLevel/OC2DIYLevel.dll` 与 `OC2DIYLevel/common` | 保留整个 `OC2DIYLevel` 目录，作为独立插件安装 |
+
+以 `plugins` 为根的包只复制该目录内的内容，外层 README 等文件被忽略。裸 DLL 包保留原有相对目录和随附资源。完整 BepInEx、本体配置、已识别的 Doorstop 文件以及混合多个插件根目录的包会收到错误提示，需由用户先按作者说明单独整理。DLL 检测用于选择安装方式，用户需自行确认 MOD 的来源及适用游戏。
+
+### DIYLevel 地图集
+
+最小地图集由同一目录中的 `info*` 和另一个无扩展名内容文件组成，例如以下合成目录。
+
+```text
+Weekend/
+├── info
+├── kitchen
+└── textures/
+    └── data
+```
+
+地图检测要求 `info*` 文件名无点号，同时存在同级无扩展名内容文件。含 DLL、EXE、SO 或 DYLIB 的包交给其他安装流程。`info.json`、`info.txt`、只有 `levels/`、只有 README 等结构会被排除。安装时进一步检查 `info*` 文件的 Unity AssetBundle 签名，签名失败则终止安装。
+
+| 归档结构 | 地图集目标 |
+| --- | --- |
+| `Weekend/info`、`Weekend/kitchen` | `BepInEx/plugins/OC2DIYLevel/levels/Weekend/` |
+| `Release/Weekend/info`、`Release/Weekend/kitchen` | 同上 |
+| `levels/Weekend/...` | 同上 |
+| `OC2DIYLevel/levels/Weekend/...` | 同上 |
+| `Release/BepInEx/plugins/OC2DIYLevel/levels/Weekend/...` | 同上 |
+| `Weekend.zip` 根部直接包含 `info`、`kitchen` | 从归档名取得 `Weekend`，部署至同上目录 |
+| `Pack/A/info`、`Pack/A/kitchen` 与 `Pack/B/info`、`Pack/B/kitchen` | 分别部署到 `levels/A/` 和 `levels/B/` |
+
+地图集名取 `info*` 所在目录的最后一级，外层包装层被移除。地图集内的子目录保留。根部散装地图优先取原始归档名，API 未提供归档路径时使用解压目录名并去掉 `.installing`。请给散装包使用有意义的 ZIP、7z 或 RAR 文件名。`levels.zip` 等通用目录名会提示重新命名。
+
+文件名检测覆盖上述约定。Unity 签名检查只证明输入属于对应文件格式，关卡能否被该版本 DIYLevel 读取仍需实测。结构不符的包由兜底安装器提示用户调整。路径穿越、Windows 非法路径和大小写不敏感的目标文件冲突会终止安装。
+
+## 自动验证
+
+在仓库根目录执行以下命令。测试使用 Node.js 内置模块，建议 Node.js 18 或更新版本。
+
+```powershell
+node --check game-overcooked2/index.js
+node --check game-overcooked2/installers.js
+node --check tests/extension.test.js
+node --test tests/extension.test.js
+```
+
+测试通过入口函数捕获游戏和安装器注册，并覆盖 manifest、两种数字 ID 的映射、Steam 查询参数、手动定位标记、独立依赖提示、裸 DLL、带目录插件、多种地图包装、多地图集、误判排除、Unity 签名、路径安全与目标冲突。测试临时文件在仓库根目录的 `TMP/` 下创建，并在测试结束时清理。
+
+当前交付的验证范围为已安装 API 的只读核对、JavaScript 语法和离线回归。复制加载、Vortex 实际安装与部署、禁用后移除以及游戏内地图加载，留待用户在本地验收。
+
+## 图片与正式分发
+
+Vortex 2.12.0 的本地加载器检查顶层 `index.js` 与 `info.json`，游戏图片解析支持省略 `logo`。因此本地版本提供上述三个运行文件。正式发布到 Nexus 前，需按官方打包规范补充有权分发的 `gameart.png`，尺寸为 640 × 360、16∶9、无文字且不超过 1 MB，并在游戏注册中指定 `logo`。发布时还应核实作者署名和版本信息。[官方打包规范](https://github.com/Nexus-Mods/Vortex/wiki/How-to-package-a-game-extension)
+
+API 与手动测试方式可参阅官方教程。本机核对使用的实现位于 Vortex 安装目录 `resources/app.asar` 的 source map，以及 `resources/app.asar.unpacked/bundledPlugins` 中的游戏扩展。[创建游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/MODDINGWIKI-Developers-General-Creating-a-game-extension) · [测试游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/How-to-test-a-game-extension)
