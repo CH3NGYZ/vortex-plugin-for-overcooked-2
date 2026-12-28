@@ -34,14 +34,39 @@
 
 ## 依赖
 
-- **BepInEx 本体**负责加载游戏插件。用户需按相应 MOD 作者说明，单独安装适合游戏版本的 BepInEx。扩展对 `BepInEx/core/BepInEx.dll` 做存在性检查。
-- **普通 MOD**以 BepInEx 插件 DLL 及其随附资源组成，部署根目录为游戏下的 `BepInEx/plugins`。
+- **BepInEx 框架**负责加载游戏插件。扩展不会联网下载或捆绑第三方二进制。用户从官方 release 下载与游戏架构匹配的 ZIP 后，在 Vortex 的该游戏页面导入它，安装器会把它作为独立的 `BepInEx framework` MOD 部署到游戏根目录。
+- Overcooked! 2 本机 `Overcooked2.exe` 的 PE Machine 是 `0x014C`，因此应使用官方 release `v5.4.23.5` 的 `BepInEx_win_x86_5.4.23.5.zip`。该 release 标题为 `BepInEx 5.4.23.5`。
+- 框架包必须包含根部 `.doorstop_version`、`winhttp.dll`、`doorstop_config.ini`、`BepInEx/core/BepInEx.dll` 与 `BepInEx/core/BepInEx.Preloader.dll`。安装时会检查 Windows hook、core assembly 和 Preloader 的 PE Machine，非 x86 或缺少启动文件的 loader 包会被拒绝。
+- **普通 MOD**以 BepInEx 插件 DLL 及其随附资源组成，作为独立的 `BepInEx plugin` MOD 部署到 `BepInEx/plugins`。
 - **DIYLevel**是地图内容所需的独立插件。其完整安装目录应为 `BepInEx/plugins/OC2DIYLevel`，其中至少包含 `OC2DIYLevel.dll` 与作者提供的 `common` 资源。其他随附依赖仍按作者说明配置。
-- **地图集**只提供关卡内容。地图安装器将其放到 `BepInEx/plugins/OC2DIYLevel/levels/<地图集名>`。
+- **地图集**只提供关卡内容，作为独立的 `DIYLevel map set` MOD 部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图集名>`。
 
-管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性，实际版本兼容性与加载结果需要游戏内验证。地图检查采用本地 DIYLevel 0.10/0.11 加载代码中 `levels` 子目录和 `info*` AssetBundle 的约定。本机地图目录当前为空，自动测试使用合成文件。
+### BepInEx 首次安装
+
+1. 从官方 `v5.4.23.5` release 下载 `BepInEx_win_x86_5.4.23.5.zip`。
+2. 在 Vortex 的 `Overcooked 2` Mods 页面导入该 ZIP，框架安装器会将它登记为独立的 `BepInEx framework` MOD。
+3. 启用框架并执行 Deploy Mods。`winhttp.dll`、`.doorstop_version` 和 `doorstop_config.ini` 会部署到 `Overcooked2.exe` 同级，`BepInEx` 目录也会部署在游戏根目录。
+4. 启动游戏一次，确认生成 `BepInEx/LogOutput.log`。之后普通插件和地图依赖框架运行，框架与其他启用的 MOD 可以在一次 Deploy Mods 中一起部署。
+
+标准 ZIP 不需要额外安装脚本。扩展让用户显式下载并导入官方归档，不会在后台静默联网下载。[BepInEx v5.4.23.5 release](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
+
+Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果需要游戏内验证。地图检查采用本地 DIYLevel 0.10/0.11 加载代码中 `levels` 子目录和 `info*` AssetBundle 的约定。本机地图目录当前为空，自动测试使用合成文件。
 
 ## 支持的包结构
+
+### BepInEx 框架
+
+直接导入官方 `BepInEx_win_x86_5.4.23.5.zip`。当前 release 的实际根部结构如下。
+
+```text
+.doorstop_version
+winhttp.dll
+doorstop_config.ini
+BepInEx/core/BepInEx.dll
+BepInEx/core/BepInEx.Preloader.dll
+```
+
+框架安装器保留这些文件的完整相对结构，将 `winhttp.dll` 与 `BepInEx` 目录放在 `Overcooked2.exe` 同级。它会把框架登记为单独的 `BepInEx framework` MOD。扩展只支持手动下载后导入，当前没有自动加载或静默联网下载流程。
 
 ### BepInEx 插件
 

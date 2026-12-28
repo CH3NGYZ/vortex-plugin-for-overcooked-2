@@ -4,7 +4,24 @@ const fs = require('fs');
 const path = require('path');
 
 const GAME_ID = 'overcooked2';
-const MAP_ROOT = 'OC2DIYLevel/levels';
+const FRAMEWORK_TYPE = 'oc2-bepinex-framework';
+const PLUGIN_TYPE = 'oc2-bepinex-plugin';
+const MAP_TYPE = 'oc2-diylevel-map';
+const FRAMEWORK_BOOTSTRAP = '.doorstop_version';
+const FRAMEWORK_HOOK = 'winhttp.dll';
+const FRAMEWORK_CONFIG = 'doorstop_config.ini';
+const FRAMEWORK_CORE = 'BepInEx/core/BepInEx.dll';
+const FRAMEWORK_PRELOADER = 'BepInEx/core/BepInEx.Preloader.dll';
+const FRAMEWORK_DEPENDENCIES = [
+  { name: 'BepInEx bootstrap', relativePath: FRAMEWORK_BOOTSTRAP },
+  { name: 'BepInEx Windows x86 hook', relativePath: FRAMEWORK_HOOK },
+  { name: 'BepInEx Doorstop configuration', relativePath: FRAMEWORK_CONFIG },
+  { name: 'BepInEx core', relativePath: FRAMEWORK_CORE },
+  { name: 'BepInEx preloader', relativePath: FRAMEWORK_PRELOADER },
+];
+const FRAMEWORK_REQUIRED = FRAMEWORK_DEPENDENCIES.map((dependency) => dependency.relativePath);
+const MAP_ROOT = 'BepInEx/plugins/OC2DIYLevel/levels';
+const PLUGIN_ROOT = 'BepInEx/plugins';
 
 function archiveFiles(files) {
   return files.filter((file) => !/[\\/]$/.test(file)).map((source) => {
@@ -19,11 +36,24 @@ function archiveFiles(files) {
   }).filter((file) => file.parts[0] !== '__MACOSX' && !file.parts.includes('.DS_Store'));
 }
 
+function copyInstructions(files, type) {
+  const destinations = new Set();
+  const instructions = files.map((file) => {
+    const key = file.destination.toLowerCase();
+    if (destinations.has(key)) {
+      throw new Error('Conflicting archive destination: ' + file.destination);
+    }
+    destinations.add(key);
+    return { type: 'copy', source: file.source, destination: path.join(...file.destination.split('/')) };
+  });
+  instructions.push({ type: 'setmodtype', value: type });
+  return instructions;
+}
+
 function mapSets(entries) {
   if (entries.some((file) => /\.(dll|exe|so|dylib)$/i.test(file.relative))) {
     return [];
   }
-  // DIYLevel searches each set directory with GetFiles("info*").
   const setsByRoot = new Map();
   for (const info of entries.filter((file) => /^info/i.test(path.posix.basename(file.relative)))) {
     const root = path.posix.dirname(info.relative);
@@ -63,19 +93,64 @@ function pluginFiles(entries) {
   const root = [...roots.values()][0];
   const normalizedRoot = root.toLowerCase();
   return entries.filter((file) => file.relative.toLowerCase().startsWith(normalizedRoot))
-    .map((file) => ({ ...file, destination: file.relative.slice(root.length) }));
+    .map((file) => ({ ...file, destination: PLUGIN_ROOT + '/' + file.relative.slice(root.length) }));
 }
 
-function copyInstructions(files) {
-  const destinations = new Set();
-  return files.map((file) => {
-    const key = file.destination.toLowerCase();
-    if (destinations.has(key)) {
-      throw new Error('Conflicting archive destination: ' + file.destination);
-    }
-    destinations.add(key);
-    return { type: 'copy', source: file.source, destination: path.join(...file.destination.split('/')) };
-  });
+function frameworkFiles(entries) {
+  const core = entries.find((file) => file.relative.toLowerCase().endsWith('/bepinex/core/bepinex.dll')
+    || file.relative.toLowerCase() === 'bepinex/core/bepinex.dll');
+  if (core === undefined) {
+    return undefined;
+  }
+  const coreIndex = core.parts.findIndex((part) => part.toLowerCase() === 'bepinex');
+  const prefix = core.parts.slice(0, coreIndex).join('/');
+  const prefixPath = prefix ? prefix + '/' : '';
+  const required = new Set(FRAMEWORK_REQUIRED.map((file) => prefixPath + file));
+  if (!requiredIsPresent(entries, required)) {
+    return undefined;
+  }
+  const frameworkEntries = prefixPath
+    ? entries.filter((file) => file.relative.toLowerCase().startsWith(prefixPath.toLowerCase()))
+    : entries;
+  return frameworkEntries.map((file) => ({
+    ...file,
+    destination: file.relative.slice(prefixPath.length),
+  }));
+}
+
+function requiredIsPresent(entries, required) {
+  const names = new Set(entries.map((file) => file.relative.toLowerCase()));
+  return [...required].every((file) => names.has(file.toLowerCase()));
+}
+
+function isX64Archive(archivePath) {
+  return /(?:^|[_-])(?:win_)?x64(?:[_-]|\.)/i.test(path.basename(archivePath || ''));
+}
+
+function assertX86PeBuffer(contents, label) {
+  const hasDosHeader = Buffer.isBuffer(contents)
+    && contents.length >= 0x40
+    && contents.toString('ascii', 0, 2) === 'MZ';
+  if (!hasDosHeader) {
+    throw new Error('The BepInEx framework ' + label + ' is not a PE file.');
+  }
+  const peOffset = contents.readUInt32LE(0x3c);
+  const hasX86Machine = peOffset + 6 <= contents.length
+    && contents.toString('ascii', peOffset, peOffset + 4) === 'PE\0\0'
+    && contents.readUInt16LE(peOffset + 4) === 0x014c;
+  if (!hasX86Machine) {
+    throw new Error('The BepInEx framework must be the x86 asset.');
+  }
+}
+
+async function assertX86Pe(filePath, label) {
+  assertX86PeBuffer(await fs.promises.readFile(filePath), label);
+}
+
+async function validateFrameworkInstallation(gamePath) {
+  await assertX86Pe(path.join(gamePath, FRAMEWORK_HOOK), FRAMEWORK_HOOK);
+  await assertX86Pe(path.join(gamePath, ...FRAMEWORK_CORE.split('/')), FRAMEWORK_CORE);
+  await assertX86Pe(path.join(gamePath, ...FRAMEWORK_PRELOADER.split('/')), FRAMEWORK_PRELOADER);
 }
 
 function testMaps(files, gameId) {
@@ -115,7 +190,6 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
     const name = set.root === '.'
       ? path.basename(archivePath || destinationPath).replace(/(?:\.(?:zip|7z|rar)|\.installing)$/i, '')
       : path.posix.basename(set.root);
-    // Reuse archive path validation for the inferred loose-map name.
     archiveFiles([name]);
     if (/^(levels|plugins|bepinex|oc2diylevel)$/i.test(name)) {
       throw new Error('Give the map-set its own named directory or a descriptive archive name.');
@@ -126,7 +200,48 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
       outputs.push({ ...file, destination: MAP_ROOT + '/' + name + '/' + file.relative.slice(prefix.length) });
     }
   }
-  return { instructions: copyInstructions(outputs) };
+  return { instructions: copyInstructions(outputs, MAP_TYPE) };
+}
+
+function testFramework(files, gameId, archivePath) {
+  if (gameId !== GAME_ID || isX64Archive(archivePath)) {
+    return Promise.resolve({ supported: false, requiredFiles: [] });
+  }
+  const entries = archiveFiles(files);
+  const framework = frameworkFiles(entries);
+  return Promise.resolve({
+    supported: framework !== undefined,
+    requiredFiles: framework === undefined ? [] : FRAMEWORK_REQUIRED.map((required) =>
+      framework.find((file) => file.destination.toLowerCase() === required.toLowerCase())?.source),
+  });
+}
+
+async function installFramework(files, destinationPath, gameId, progress, choices, unattended, archivePath) {
+  if (gameId !== GAME_ID) {
+    throw new Error('Unsupported game.');
+  }
+  if (isX64Archive(archivePath)) {
+    throw new Error('The Overcooked 2 extension requires the BepInEx Windows x86 asset.');
+  }
+  const entries = archiveFiles(files);
+  const framework = frameworkFiles(entries);
+  if (framework === undefined) {
+    throw new Error(
+      'Expected a complete BepInEx x86 archive with Doorstop files, BepInEx.dll and BepInEx.Preloader.dll.',
+    );
+  }
+  const hook = framework.find((file) => file.destination.toLowerCase() === FRAMEWORK_HOOK);
+  const core = framework.find((file) =>
+    file.destination.toLowerCase() === FRAMEWORK_CORE.toLowerCase());
+  const preloader = framework.find((file) =>
+    file.destination.toLowerCase() === FRAMEWORK_PRELOADER.toLowerCase());
+  if (hook === undefined || core === undefined || preloader === undefined) {
+    throw new Error('The BepInEx framework archive is missing a required x86 loader file.');
+  }
+  await assertX86Pe(path.join(destinationPath, ...hook.relative.split('/')), FRAMEWORK_HOOK);
+  await assertX86Pe(path.join(destinationPath, ...core.relative.split('/')), FRAMEWORK_CORE);
+  await assertX86Pe(path.join(destinationPath, ...preloader.relative.split('/')), FRAMEWORK_PRELOADER);
+  return { instructions: copyInstructions(framework, FRAMEWORK_TYPE) };
 }
 
 function testPlugins(files, gameId) {
@@ -142,7 +257,20 @@ function installPlugins(files, destinationPath, gameId) {
   if (outputs === undefined) {
     throw new Error('Expected a BepInEx plugin DLL package.');
   }
-  return Promise.resolve({ instructions: copyInstructions(outputs) });
+  return Promise.resolve({ instructions: copyInstructions(outputs, PLUGIN_TYPE) });
 }
 
-module.exports = { GAME_ID, testMaps, installMaps, testPlugins, installPlugins };
+module.exports = {
+  GAME_ID,
+  FRAMEWORK_TYPE,
+  FRAMEWORK_DEPENDENCIES,
+  PLUGIN_TYPE,
+  MAP_TYPE,
+  testMaps,
+  installMaps,
+  testFramework,
+  installFramework,
+  validateFrameworkInstallation,
+  testPlugins,
+  installPlugins,
+};
