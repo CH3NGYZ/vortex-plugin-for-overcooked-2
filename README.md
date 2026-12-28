@@ -10,6 +10,7 @@
 
    ```text
    %APPDATA%\Vortex\plugins\game-overcooked2\
+   ├── gameart.png
    ├── index.js
    ├── info.json
    └── installers.js
@@ -128,6 +129,6 @@ node --test tests/extension.test.js
 
 ## 图片与正式分发
 
-Vortex 2.12.0 的本地加载器检查顶层 `index.js` 与 `info.json`，游戏图片解析支持省略 `logo`。因此本地版本提供上述三个运行文件。正式发布到 Nexus 前，需按官方打包规范补充有权分发的 `gameart.png`，尺寸为 640 × 360、16∶9、无文字且不超过 1 MB，并在游戏注册中指定 `logo`。发布时还应核实作者署名和版本信息。[官方打包规范](https://github.com/Nexus-Mods/Vortex/wiki/How-to-package-a-game-extension)
+Vortex 2.12.0 的本地加载器检查顶层 `index.js` 与 `info.json`，游戏图片解析支持省略 `logo`。因此本地手动加载需要上述四个文件。Nexus 扩展 ZIP 在归档根部包含 `index.js`、`info.json`、`installers.js` 和 `gameart.png`。`gameart.png` 使用 640 × 360 的 16∶9 PNG，无文字且小于 1 MB。当前 `game-overcooked2/gameart.png` 已按该规格准备。Nexus 页面横幅和 Vortex 截图放在 `nexus-assets/`，不属于扩展 ZIP。发布时还应核实作者署名和版本信息。[官方打包规范](https://github.com/Nexus-Mods/Vortex/wiki/How-to-package-a-game-extension)
 
 API 与手动测试方式可参阅官方教程。本机核对使用的实现位于 Vortex 安装目录 `resources/app.asar` 的 source map，以及 `resources/app.asar.unpacked/bundledPlugins` 中的游戏扩展。[创建游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/MODDINGWIKI-Developers-General-Creating-a-game-extension) · [测试游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/How-to-test-a-game-extension)

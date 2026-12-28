@@ -151,7 +151,7 @@ test('runtime manifest has the Nexus numeric ID and required local metadata', ()
     assert.equal(typeof manifest[key], 'string');
     assert.ok(manifest[key].length > 0);
   }
-  assert.deepEqual(fs.readdirSync(runtime).sort(), ['index.js', 'info.json', 'installers.js']);
+  assert.deepEqual(fs.readdirSync(runtime).sort(), ['gameart.png', 'index.js', 'info.json', 'installers.js']);
 });
 
 test('entry point registers actual Steam discovery, manual-path markers and deployment root', async () => {
@@ -167,7 +167,7 @@ test('entry point registers actual Steam discovery, manual-path markers and depl
   ]);
   assert.equal(slash(game.queryModPath()), '.');
   assert.equal(game.mergeMods, true);
-  assert.equal(game.logo, undefined);
+  assert.equal(game.logo, 'gameart.png');
   assert.deepEqual(handlers.map((handler) => handler.priority), [10, 25, 30, 99]);
   assert.deepEqual(modTypes.map((modType) => modType.id), [
     installers.FRAMEWORK_TYPE, installers.PLUGIN_TYPE, installers.MAP_TYPE,

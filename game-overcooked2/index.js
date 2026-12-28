@@ -10,6 +10,7 @@ function main(context) {
   context.registerGame({
     id: installers.GAME_ID,
     name: 'Overcooked 2',
+    logo: 'gameart.png',
     mergeMods: true,
     queryPath: () => util.GameStoreHelper.findByAppId(STEAM_APP_ID, 'steam')
       .then((game) => game.gamePath),
