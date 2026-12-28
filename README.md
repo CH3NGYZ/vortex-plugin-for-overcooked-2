@@ -70,7 +70,7 @@ Weekend/
     └── data
 ```
 
-地图检测要求 `info*` 文件名无点号，同时存在同级无扩展名内容文件。含 DLL、EXE、SO 或 DYLIB 的包交给其他安装流程。`info.json`、`info.txt`、只有 `levels/`、只有 README 等结构会被排除。安装时进一步检查 `info*` 文件的 Unity AssetBundle 签名，签名失败则终止安装。
+地图检测按 DIYLevel 的 `GetFiles("info*")` 约定识别文件，包括 `info.bundle` 这类带扩展名的名称，并要求同级存在无扩展名内容文件。Vortex 安装时会检查该目录下每个 `info*` 文件的 Unity AssetBundle 签名，签名失败则终止安装。普通说明文件可能先通过文件名结构检测，但不会通过签名检查。含 DLL、EXE、SO 或 DYLIB 的包、只有 `levels/` 或只有 README 的结构会被排除。
 
 | 归档结构 | 地图集目标 |
 | --- | --- |
@@ -97,7 +97,7 @@ node --check tests/extension.test.js
 node --test tests/extension.test.js
 ```
 
-测试通过入口函数捕获游戏和安装器注册，并覆盖 manifest、两种数字 ID 的映射、Steam 查询参数、手动定位标记、独立依赖提示、裸 DLL、带目录插件、多种地图包装、多地图集、误判排除、Unity 签名、路径安全与目标冲突。测试临时文件在仓库根目录的 `TMP/` 下创建，并在测试结束时清理。
+测试通过入口函数捕获游戏和安装器注册，并覆盖 manifest、两种数字 ID 的映射、Steam 查询参数、手动定位标记、独立依赖提示、裸 DLL、带目录插件、大小写混合的插件根目录、多种地图包装、带扩展名的 `info*` 文件、多地图集、所有 `info*` 签名、误判排除、路径安全与目标冲突。测试临时文件在仓库根目录的 `TMP/` 下创建，并在测试结束时清理。
 
 当前交付的验证范围为已安装 API 的只读核对、JavaScript 语法和离线回归。复制加载、Vortex 实际安装与部署、禁用后移除以及游戏内地图加载，留待用户在本地验收。
 

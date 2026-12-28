@@ -172,14 +172,34 @@ test('multiple map-sets and Windows separators preserve each set independently',
   ]);
 });
 
-test('multiple info bundles in one directory copy the map-set once', async () => {
-  assert.equal((await installMap(['Set/info', 'Set/info_2', 'Set/kitchen'])).instructions.length, 3);
+test('DIYLevel info* bundle names with extensions are accepted', async () => {
+  const files = ['Set/info.bundle', 'Set/kitchen'];
+  assert.equal((await installers.testMaps(files, 'overcooked2')).supported, true);
+  assert.deepEqual(destinations(await installMap(files)), [
+    'OC2DIYLevel/levels/Set/info.bundle', 'OC2DIYLevel/levels/Set/kitchen',
+  ]);
+});
+
+test('every info* bundle in one set is validated before copying it once', async () => {
+  const files = ['Set/info', 'Set/info_2', 'Set/kitchen'];
+  const detection = await installers.testMaps(files, 'overcooked2');
+  assert.deepEqual(detection.requiredFiles, ['Set/info', 'Set/info_2']);
+  assert.equal((await installMap(files)).instructions.length, 3);
+  await assert.rejects(installMap(files, 'Set.zip', { 'Set/info_2': 'plain text' }),
+    /not a Unity AssetBundle: .*info_2/);
+});
+
+test('info* candidates with non-AssetBundle contents are rejected during installation', async () => {
+  const files = ['Set/info.txt', 'Set/kitchen'];
+  assert.equal((await installers.testMaps(files, 'overcooked2')).supported, true);
+  await assert.rejects(installMap(files, 'Set.zip', { 'Set/info.txt': 'plain text' }),
+    /not a Unity AssetBundle/);
 });
 
 test('ordinary mods, JSON, empty levels and documentation do not match the map installer', async () => {
   for (const files of [
     ['Mod.dll'], ['OC2DIYLevel.dll', 'common'], ['Mod/info', 'Mod/content', 'Mod/Mod.dll'],
-    ['Set/info.json', 'Set/map.json'], ['Set/info.txt', 'Set/kitchen'],
+    ['Set/info.json', 'Set/map.json'], ['Set/info.bundle'],
     ['levels/'], ['Set/info'], ['Set/info', 'Set/readme.txt'], ['README.md'],
   ]) {
     assert.equal((await installers.testMaps(files, 'overcooked2')).supported, false, files.join(', '));
@@ -212,6 +232,17 @@ test('flat DLLs, Windows separators and independently supplied DIYLevel director
   assert.deepEqual(destinations(await installers.installPlugins([
     'BepInEx\\plugins\\OC2DIYLevel\\OC2DIYLevel.dll', 'BepInEx\\plugins\\OC2DIYLevel\\common',
   ], '', 'overcooked2')), ['OC2DIYLevel/OC2DIYLevel.dll', 'OC2DIYLevel/common']);
+});
+
+test('plugin roots with different casing preserve all files and use one destination root', async () => {
+  const files = [
+    'BepInEx/plugins/MyMod/MyMod.dll',
+    'BepInEx/Plugins/MyMod/assets/data.json',
+    'BepInEx/Plugins/OtherMod/OtherMod.dll',
+  ];
+  assert.deepEqual(destinations(await installers.installPlugins(files, '', 'overcooked2')), [
+    'MyMod/MyMod.dll', 'MyMod/assets/data.json', 'OtherMod/OtherMod.dll',
+  ]);
 });
 
 test('loader archives and mixed plugin roots produce an actionable error', () => {

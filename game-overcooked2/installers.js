@@ -23,14 +23,19 @@ function mapSets(entries) {
   if (entries.some((file) => /\.(dll|exe|so|dylib)$/i.test(file.relative))) {
     return [];
   }
-  // DIYLevel 0.10/0.11 reads info* bundles directly inside each map-set directory.
-  const candidates = entries.filter((file) => /^info[^.]*$/i.test(path.posix.basename(file.relative)))
-    .filter((info) => entries.some((file) => file !== info
-      && path.posix.dirname(file.relative) === path.posix.dirname(info.relative)
+  // DIYLevel searches each set directory with GetFiles("info*").
+  const setsByRoot = new Map();
+  for (const info of entries.filter((file) => /^info/i.test(path.posix.basename(file.relative)))) {
+    const root = path.posix.dirname(info.relative);
+    const key = root.toLowerCase();
+    const set = setsByRoot.get(key) || { root, infoFiles: [] };
+    set.infoFiles.push(info);
+    setsByRoot.set(key, set);
+  }
+  return [...setsByRoot.values()].filter((set) => entries.some((file) =>
+    path.posix.dirname(file.relative).toLowerCase() === set.root.toLowerCase()
       && path.posix.extname(file.relative) === ''
-      && !/^info/i.test(path.posix.basename(file.relative))))
-    .map((info) => ({ info, root: path.posix.dirname(info.relative) }));
-  return [...new Map(candidates.map((set) => [set.root, set])).values()];
+      && !/^info/i.test(path.posix.basename(file.relative))));
 }
 
 function pluginFiles(entries) {
@@ -43,15 +48,21 @@ function pluginFiles(entries) {
     || /(^|\/)doorstop_config\.ini$/i.test(file.relative))) {
     throw new Error('Install the BepInEx loader, patchers and configuration separately. Use a plugin-only package.');
   }
-  const roots = new Set(dlls.map((file) => {
+  const roots = new Map();
+  for (const file of dlls) {
     const index = file.parts.findIndex((part) => /^plugins$/i.test(part));
-    return index < 0 ? '' : file.parts.slice(0, index + 1).join('/') + '/';
-  }));
+    const root = index < 0 ? '' : file.parts.slice(0, index + 1).join('/') + '/';
+    const key = root.toLowerCase();
+    if (!roots.has(key)) {
+      roots.set(key, root);
+    }
+  }
   if (roots.size !== 1) {
     throw new Error('The archive mixes plugin roots. Split the package first.');
   }
-  const root = [...roots][0];
-  return entries.filter((file) => file.relative.startsWith(root))
+  const root = [...roots.values()][0];
+  const normalizedRoot = root.toLowerCase();
+  return entries.filter((file) => file.relative.toLowerCase().startsWith(normalizedRoot))
     .map((file) => ({ ...file, destination: file.relative.slice(root.length) }));
 }
 
@@ -72,7 +83,10 @@ function testMaps(files, gameId) {
     return Promise.resolve({ supported: false, requiredFiles: [] });
   }
   const sets = mapSets(archiveFiles(files));
-  return Promise.resolve({ supported: sets.length > 0, requiredFiles: sets.map((set) => set.info.source) });
+  return Promise.resolve({
+    supported: sets.length > 0,
+    requiredFiles: sets.flatMap((set) => set.infoFiles.map((info) => info.source)),
+  });
 }
 
 async function installMaps(files, destinationPath, gameId, progress, choices, unattended, archivePath) {
@@ -86,15 +100,17 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
   }
   const outputs = [];
   for (const set of sets) {
-    const handle = await fs.promises.open(path.join(destinationPath, ...set.info.relative.split('/')), 'r');
-    try {
-      const header = Buffer.alloc(9);
-      await handle.read(header, 0, header.length, 0);
-      if (!/^Unity(FS|Raw|Web)\x00/.test(header.toString('ascii'))) {
-        throw new Error('The map info file is not a Unity AssetBundle: ' + set.info.source);
+    for (const info of set.infoFiles) {
+      const handle = await fs.promises.open(path.join(destinationPath, ...info.relative.split('/')), 'r');
+      try {
+        const header = Buffer.alloc(9);
+        await handle.read(header, 0, header.length, 0);
+        if (!/^Unity(FS|Raw|Web)\x00/.test(header.toString('ascii'))) {
+          throw new Error('The map info file is not a Unity AssetBundle: ' + info.source);
+        }
+      } finally {
+        await handle.close();
       }
-    } finally {
-      await handle.close();
     }
     const name = set.root === '.'
       ? path.basename(archivePath || destinationPath).replace(/(?:\.(?:zip|7z|rar)|\.installing)$/i, '')
@@ -105,7 +121,8 @@ async function installMaps(files, destinationPath, gameId, progress, choices, un
       throw new Error('Give the map-set its own named directory or a descriptive archive name.');
     }
     const prefix = set.root === '.' ? '' : set.root + '/';
-    for (const file of entries.filter((entry) => entry.relative.startsWith(prefix))) {
+    const normalizedPrefix = prefix.toLowerCase();
+    for (const file of entries.filter((entry) => entry.relative.toLowerCase().startsWith(normalizedPrefix))) {
       outputs.push({ ...file, destination: MAP_ROOT + '/' + name + '/' + file.relative.slice(prefix.length) });
     }
   }
