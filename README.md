@@ -10,6 +10,7 @@
 
    ```text
    %APPDATA%\Vortex\plugins\game-overcooked2\
+   ├── bepinex.js
    ├── gameart.png
    ├── index.js
    ├── info.json
@@ -20,7 +21,7 @@
 5. 在 Games 中搜索 `Overcooked 2` 并选择 Manage。Steam 自动发现使用 App ID `728880`。自动发现失败时，使用游戏菜单中的手动定位功能，选择包含 `Overcooked2.exe` 和 `Overcooked2_Data\globalgamemanagers` 的游戏根目录。
 6. 在该游戏下导入自己的插件或地图归档，安装、启用后执行 Deploy Mods。通过禁用并再次部署验证移除行为。
 
-运行文件直接使用 CommonJS JavaScript。手动加载时复制上述四个文件即可；开发验证使用 Node.js，无需安装 npm 依赖或执行构建。
+运行文件直接使用 CommonJS JavaScript。手动加载时复制上述五个文件即可；开发验证使用 Node.js，无需安装 npm 依赖或执行构建。
 
 ## 标识与本机核对
 
@@ -35,21 +36,24 @@
 
 ## 依赖
 
-- **BepInEx 框架**负责加载游戏插件。扩展不会联网下载或捆绑第三方二进制。用户从官方 release 下载与游戏架构匹配的 ZIP 后，在 Vortex 的该游戏页面导入它，安装器会把它作为独立的 `BepInEx framework` MOD 部署到游戏根目录。
-- Overcooked! 2 本机 `Overcooked2.exe` 的 PE Machine 是 `0x014C`，因此应使用官方 release `v5.4.23.5` 的 `BepInEx_win_x86_5.4.23.5.zip`。该 release 标题为 `BepInEx 5.4.23.5`。
+- **BepInEx 框架**负责加载游戏插件。扩展从 [Nexus Mods 上的 BepInEx 文件列表](https://www.nexusmods.com/site/mods/115?tab=files) 筛选 Windows x86 的 `5.4.x` 正式版。不会在后台下载或捆绑框架。
+- Overcooked! 2 本机 `Overcooked2.exe` 的 PE Machine 是 `0x014C`，必须使用 Windows x86（32 位）包，不使用 x64 或 BepInEx 6。
 - 框架包必须包含根部 `.doorstop_version`、`winhttp.dll`、`doorstop_config.ini`、`BepInEx/core/BepInEx.dll` 与 `BepInEx/core/BepInEx.Preloader.dll`。安装时会检查 Windows hook、core assembly 和 Preloader 的 PE Machine，非 x86 或缺少启动文件的 loader 包会被拒绝。
 - **普通 MOD**以 BepInEx 插件 DLL 及其随附资源组成，作为独立的 `BepInEx plugin` MOD 部署到 `BepInEx/plugins`。
 - **DIYLevel**是地图内容所需的独立插件。其完整安装目录应为 `BepInEx/plugins/OC2DIYLevel`，其中至少包含 `OC2DIYLevel.dll` 与作者提供的 `common` 资源。其他随附依赖仍按作者说明配置。
 - **地图集**只提供关卡内容，作为独立的 `DIYLevel map set` MOD 部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图集名>`。
 
-### BepInEx 首次安装
+### BepInEx 首次安装与更新提示
 
-1. 从官方 `v5.4.23.5` release 下载 `BepInEx_win_x86_5.4.23.5.zip`。
-2. 在 Vortex 的 `Overcooked 2` Mods 页面导入该 ZIP，框架安装器会将它登记为独立的 `BepInEx framework` MOD。
-3. 启用框架并执行 Deploy Mods。`winhttp.dll`、`.doorstop_version` 和 `doorstop_config.ini` 会部署到 `Overcooked2.exe` 同级，`BepInEx` 目录也会部署在游戏根目录。
-4. 启动游戏一次，确认生成 `BepInEx/LogOutput.log`。之后普通插件和地图依赖框架运行，框架与其他启用的 MOD 可以在一次 Deploy Mods 中一起部署。
+1. 发现游戏根目录缺少有效的 x86 框架时，扩展会查询 Nexus 上该 MOD 的文件；筛选架构明确为 Windows x86、分类可下载且版本为 `5.4.x` 的文件。
+2. 提示中的 **Download with Vortex** 按钮打开该文件的 Nexus **Mod Manager Download** 页面（链接含 `&nmm=1`）。按网页提示确认下载；Nexus 会把下载交给已关联 Nexus 链接的 Vortex，而不是保存到浏览器。
+3. 下载后确认它作为独立的 `BepInEx framework` MOD 安装到 `Overcooked 2`。启用并执行 Deploy Mods；`winhttp.dll`、`.doorstop_version` 和 `doorstop_config.ini` 会部署到 `Overcooked2.exe` 同级，`BepInEx` 目录也会部署在游戏根目录。
+4. 检查到已部署且归属于 Vortex 管理的框架之后，才按 MOD 版本号比较 Nexus x86 5.4.x 最新文件。发现较新版本只显示提示，不自动下载、不替换 MOD；在 Nexus 页面选择下载后由用户检查并更新。
+5. 启动游戏一次，确认生成 `BepInEx/LogOutput.log`。
 
-标准 ZIP 不需要额外安装脚本。扩展让用户显式下载并导入官方归档，不会在后台静默联网下载。[BepInEx v5.4.23.5 release](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.5) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
+如果查不到符合条件的 Nexus 文件，缺失提示会提供已知的 x86 文件 `11579` 作为备用，不标为最新版。手动安装或无法确认版本的框架不会收到新版通知。
+
+框架内容不嵌入扩展，版本兼容性及更新后实际加载仍需在游戏中验证。[BepInEx Nexus Mods 文件列表](https://www.nexusmods.com/site/mods/115?tab=files) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
 
 Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果需要游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
 
@@ -134,7 +138,7 @@ node --test tests/extension.test.js
 
 ## 图片与正式分发
 
-Vortex 2.12.0 的本地加载器检查顶层 `index.js` 与 `info.json`，游戏图片解析支持省略 `logo`。因此本地手动加载需要上述四个文件。Nexus 扩展 ZIP 在归档根部包含 `index.js`、`info.json`、`installers.js` 和 `gameart.png`。`gameart.png` 使用 640 × 360 的 16∶9 PNG，无文字且小于 1 MB。当前 `game-overcooked2/gameart.png` 已按该规格准备。Nexus 页面横幅和 Vortex 截图放在 `nexus-assets/`，不属于扩展 ZIP。发布时还应核实作者署名和版本信息。[官方打包规范](https://github.com/Nexus-Mods/Vortex/wiki/How-to-package-a-game-extension)
+Vortex 2.12.0 的本地加载器检查顶层 `index.js` 与 `info.json`，游戏图片解析支持省略 `logo`。因此本地手动加载需要上述五个文件。Nexus 扩展 ZIP 在归档根部包含 `index.js`、`info.json`、`installers.js`、`bepinex.js` 和 `gameart.png`。`gameart.png` 使用 640 × 360 的 16∶9 PNG，无文字且小于 1 MB。当前 `game-overcooked2/gameart.png` 已按该规格准备。Nexus 页面横幅和 Vortex 截图放在 `nexus-assets/`，不属于扩展 ZIP。发布时还应核实作者署名和版本信息。[官方打包规范](https://github.com/Nexus-Mods/Vortex/wiki/How-to-package-a-game-extension)
 
 ### 用 tag 发布到 Nexus Mods
 
@@ -147,6 +151,6 @@ git tag v0.1.1
 git push origin refs/tags/v0.1.1
 ```
 
-工作流从 tag 的源码运行 Node 测试，打包根目录四个运行文件并逐个核对内容，再调用 [Nexus 官方上传 Action](https://github.com/Nexus-Mods/upload-action)，为 [扩展页面 #3092 的 Main 文件](https://www.nexusmods.com/site/mods/3092?tab=files) 添加新版本。上传使用 Advanced 面板对应的文件组 ID `8740527`，不是下载链接中的 `file_id=14710`。它会启用 **Mod Manager Download**、将该版本设为默认管理器下载、同步页面版本号，不主动归档旧版。发布后在 GitHub Actions 摘要查看 Nexus 版本 ID，并到公开 Files 页核对新版本及下载按钮。建议逐个发布 tag；若上传后任务报错，重跑前先检查 Nexus 是否已创建该版本。
+工作流从 tag 的源码运行 Node 测试，打包根目录五个运行文件并逐个核对内容，再调用 [Nexus 官方上传 Action](https://github.com/Nexus-Mods/upload-action)，为 [扩展页面 #3092 的 Main 文件](https://www.nexusmods.com/site/mods/3092?tab=files) 添加新版本。上传使用 Advanced 面板对应的文件组 ID `8740527`，不是下载链接中的 `file_id=14710`。它会启用 **Mod Manager Download**、将该版本设为默认管理器下载、同步页面版本号，不主动归档旧版。发布后在 GitHub Actions 摘要查看 Nexus 版本 ID，并到公开 Files 页核对新版本及下载按钮。建议逐个发布 tag；若上传后任务报错，重跑前先检查 Nexus 是否已创建该版本。
 
 API 与手动测试方式可参阅官方教程。本机核对使用的实现位于 Vortex 安装目录 `resources/app.asar` 的 source map，以及 `resources/app.asar.unpacked/bundledPlugins` 中的游戏扩展。[创建游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/MODDINGWIKI-Developers-General-Creating-a-game-extension) · [测试游戏扩展](https://github.com/Nexus-Mods/Vortex/wiki/How-to-test-a-game-extension)

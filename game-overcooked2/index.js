@@ -1,12 +1,27 @@
 'use strict';
 
 const path = require('path');
-const { fs, util } = require('@nexusmods/vortex-api');
+const { fs, util, selectors } = require('@nexusmods/vortex-api');
 const installers = require('./installers');
+const { createFrameworkCheck } = require('./bepinex');
 
 const STEAM_APP_ID = '728880';
 
+async function hasValidFramework(gamePath) {
+  try {
+    for (const { relativePath } of installers.FRAMEWORK_DEPENDENCIES) {
+      if (!(await fs.statAsync(path.join(gamePath, relativePath))).isFile()) return false;
+    }
+    await installers.validateFrameworkInstallation(gamePath);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || /not a PE file|must be the x86 asset/.test(error.message)) return false;
+    throw error;
+  }
+}
+
 function main(context) {
+  const checkFramework = createFrameworkCheck(context.api, util, selectors);
   context.registerGame({
     id: installers.GAME_ID,
     name: 'Overcooked 2',
@@ -23,46 +38,29 @@ function main(context) {
     details: { steamAppId: Number(STEAM_APP_ID) },
     setup: async (discovery) => {
       await fs.ensureDirWritableAsync(path.join(discovery.path, 'BepInEx', 'plugins'));
-      const dependencies = [
-        ...installers.FRAMEWORK_DEPENDENCIES.map(({ name, relativePath }) => [name, relativePath]),
+      const diyDependencies = [
         ['DIYLevel (required for maps)', path.join('BepInEx', 'plugins', 'OC2DIYLevel', 'OC2DIYLevel.dll')],
         ['DIYLevel common assets (required for maps)', path.join('BepInEx', 'plugins', 'OC2DIYLevel', 'common')],
       ];
-      const missing = [];
-      const missingPaths = new Set();
-      for (const [name, relative] of dependencies) {
+      const missingDiy = [];
+      for (const [name, relative] of diyDependencies) {
         try {
           await fs.statAsync(path.join(discovery.path, relative));
         } catch (error) {
-          if (error.code !== 'ENOENT') {
-            throw error;
-          }
-          missing.push(name);
-          missingPaths.add(relative);
+          if (error.code !== 'ENOENT') throw error;
+          missingDiy.push(name);
         }
       }
-      const frameworkIsComplete = !installers.FRAMEWORK_DEPENDENCIES.some(({ relativePath }) =>
-        missingPaths.has(relativePath));
-      if (frameworkIsComplete) {
-        try {
-          await installers.validateFrameworkInstallation(discovery.path);
-        } catch (error) {
-          if (/not a PE file|must be the x86 asset/.test(error.message)) {
-            missing.push('valid BepInEx Windows x86 framework');
-          } else {
-            throw error;
-          }
-        }
-      }
-      if (missing.length > 0) {
+      if (missingDiy.length > 0) {
         context.api.sendNotification({
           id: 'overcooked2-dependencies',
           type: 'warning',
           title: 'Overcooked 2 dependencies',
           message: 'Install separately using the authors’ instructions. Missing components — '
-            + missing.join(', ') + '. DIYLevel must be in BepInEx/plugins/OC2DIYLevel for map deployment.',
+            + missingDiy.join(', ') + '. DIYLevel must be in BepInEx/plugins/OC2DIYLevel for map deployment.',
         });
       }
+      await checkFramework(discovery.path, !(await hasValidFramework(discovery.path)));
     },
   });
 

@@ -50,6 +50,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           node --check game-overcooked2/index.js
           node --check game-overcooked2/installers.js
+          node --check game-overcooked2/bepinex.js
           node --check tests/extension.test.js
           node --test tests/extension.test.js
 
@@ -58,7 +59,7 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          $files = @('gameart.png', 'index.js', 'info.json', 'installers.js')
+          $files = @('gameart.png', 'index.js', 'info.json', 'installers.js', 'bepinex.js')
           $source = 'game-overcooked2'
           $paths = $files | ForEach-Object { Join-Path $source $_ }
           $zip = Join-Path $env:RUNNER_TEMP "overcooked2-vortex-extension-$env:VERSION.zip"

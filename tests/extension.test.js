@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const installers = require('../game-overcooked2/installers');
+const { createFrameworkCheck, latestFramework } = require('../game-overcooked2/bepinex');
 const manifest = require('../game-overcooked2/info.json');
 
 const runtime = path.resolve(__dirname, '../game-overcooked2');
@@ -13,11 +14,13 @@ const testTempRoot = path.resolve(__dirname, '../TMP');
 const removeTestTempRoot = !fs.existsSync(testTempRoot);
 const slash = (value) => value.replace(/\\/g, '/');
 
-function register(apiOverrides = {}, gamePath = 'C:/Games/Overcooked! 2') {
+function register(apiOverrides = {}, gamePath = 'C:/Games/Overcooked! 2', extensionApiOverrides = {}) {
   const games = [];
   const handlers = [];
   const modTypes = [];
   const notifications = [];
+  const dialogs = [];
+  const openedPages = [];
   const discovered = gamePath === null ? {} : {
     [installers.GAME_ID]: { path: gamePath },
   };
@@ -45,6 +48,7 @@ function register(apiOverrides = {}, gamePath = 'C:/Games/Overcooked! 2') {
         return current === undefined ? fallback : current;
       },
       ProcessCanceled: Error,
+      opn: async (url) => openedPages.push(url),
     },
     ...apiOverrides,
   };
@@ -62,9 +66,13 @@ function register(apiOverrides = {}, gamePath = 'C:/Games/Overcooked! 2') {
     api: {
       getState: () => ({ settings: { gameMode: { discovered } } }),
       sendNotification: (notification) => notifications.push(notification),
+      showDialog: (type, title, content, actions) => new Promise((reply) => {
+        dialogs.push({ type, title, content, actions, reply });
+      }),
+      ...extensionApiOverrides,
     },
   }), true);
-  return { game: games[0], handlers, modTypes, notifications };
+  return { game: games[0], handlers, modTypes, notifications, dialogs, openedPages };
 }
 
 async function installExtracted(install, files, archiveName, fileContents) {
@@ -163,7 +171,7 @@ test('runtime manifest has the Nexus numeric ID and required local metadata', ()
     assert.equal(typeof manifest[key], 'string');
     assert.ok(manifest[key].length > 0);
   }
-  assert.deepEqual(fs.readdirSync(runtime).sort(), ['gameart.png', 'index.js', 'info.json', 'installers.js']);
+  assert.deepEqual(fs.readdirSync(runtime).sort(), ['bepinex.js', 'gameart.png', 'index.js', 'info.json', 'installers.js']);
 });
 
 test('entry point registers actual Steam discovery, manual-path markers and deployment root', async () => {
@@ -202,18 +210,154 @@ test('entry point registers actual Steam discovery, manual-path markers and depl
   await assert.rejects(handlers[3].install(), /Unsupported OC2 archive/);
 });
 
-test('setup reports separate dependencies and creates only the deployment root', async () => {
-  const directories = [];
-  const { game, notifications } = register({ fs: {
-    ensureDirWritableAsync: async (directory) => directories.push(slash(directory)),
+const setupFs = {
+  ensureDirWritableAsync: async () => {},
+  statAsync: (filePath) => fs.promises.stat(filePath),
+};
+const nexusFile = (file_id, version, overrides = {}) => ({
+  file_id, version, file_name: `BepInEx_win_x86-release-${file_id}.zip`, category_id: 1, category_name: 'MAIN',
+  ...overrides,
+});
+const fallbackPage = 'https://www.nexusmods.com/site/mods/115?tab=files&file_id=11579&nmm=1';
+
+function registerMissing(ext, onMkdir = async () => {}) {
+  return register({ fs: {
+    ensureDirWritableAsync: onMkdir,
     statAsync: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
-  } });
+  } }, undefined, { ext });
+}
+
+test('Nexus selection ranks numeric 5.4 versions, including a fourth component', () => {
+  const candidates = [
+    nexusFile(99, 'public-ip-unknown'), nexusFile(60, '5.4.10'), nexusFile(10, '5.4.9'),
+    nexusFile(7, 'v5.4.10.12', { category_id: '3', category_name: undefined }),
+    nexusFile(8, '5.4.22', { category_id: undefined, category_name: ' optional ' }),
+    nexusFile(71, '5.4.23.5', {
+      name: 'BepInEx v5.4.23.5 Windows x86 (32-bit)',
+      file_name: 'BepInEx_win_x86_5.4.23.5-115-5-4-23-5.zip',
+    }),
+  ];
+  assert.equal(latestFramework(candidates.slice(0, 3)).id, 60);
+  assert.equal(latestFramework(candidates.slice(0, 4)).id, 7);
+  assert.equal(latestFramework(candidates.slice(0, -1)).id, 8);
+  const result = latestFramework(candidates.reverse());
+  assert.equal(result.id, 71);
+  assert.deepEqual(result.version.parts, [5, 4, 23, 5]);
+});
+
+test('Nexus selection rejects ambiguous architecture, prereleases and ineligible rows', () => {
+  const rejected = [
+    ...['BepInEx_win_x64.zip', 'BepInEx_linux_x86.zip', 'BepInEx_osx_x86.zip',
+      'BepInEx_win_x86_64.zip', 'BepInEx_win_x86_il2cpp.zip', 'BepInEx_win_x86_rc1.zip',
+      'BepInEx_win_x86_nightly.zip', 'BepInEx_win.zip', 'BepInEx_x86.zip',
+      'BepInEx_win_x86_macos.zip'].map((file_name) => ({ file_name })),
+    { name: 'Linux x86' }, { name: 'BepInEx Windows x86 (Beta)' },
+    ...['5.5.1', '6.0.0', '5.4.99-beta.1', '5.4.99.1-preview', '5.4.99.1.2', '5.4'].map((version) => ({ version })),
+    { category_id: 4 }, { category_id: 6 }, { category_name: 'OLD_VERSION' }, { category_name: 'ARCHIVED' },
+    { category_name: null }, { category_id: undefined, category_name: undefined },
+    { is_downloadable: false }, { downloadable: false }, { is_archived: true }, { file_id: 0 },
+  ];
+  for (const row of rejected) assert.equal(latestFramework([nexusFile(100, '5.4.99', row)]), undefined, JSON.stringify(row));
+});
+
+test('first setup offers the selected Nexus file while still warning independently about DIYLevel', async () => {
+  const directories = [];
+  const listingCalls = [];
+  const { game, notifications, dialogs, openedPages } = registerMissing({
+    nexusFetchModFiles: async (...args) => {
+      listingCalls.push(args);
+      return [nexusFile(999, '5.4.99', { category_name: 'ARCHIVED' }), nexusFile(12345, '5.4.24')];
+    },
+  }, async (directory) => directories.push(slash(directory)));
   await game.setup({ path: 'C:/Games/OC2' });
   assert.deepEqual(directories, ['C:/Games/OC2/BepInEx/plugins']);
+  assert.deepEqual(listingCalls, [['site', 115]]);
   assert.equal(notifications.length, 1);
-  assert.match(notifications[0].message, /BepInEx/);
-  assert.match(notifications[0].message, /DIYLevel/);
-  assert.match(notifications[0].message, /common assets/);
+  assert.match(notifications[0].message, /DIYLevel common assets/);
+  assert.doesNotMatch(notifications[0].message, /BepInEx Windows x86/);
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].content.text, /5\.4\.24/);
+  assert.match(dialogs[0].content.text, /file_id=12345/);
+  assert.deepEqual(dialogs[0].actions.map(({ label }) => label), ['Close', 'Download with Vortex']);
+  assert.deepEqual(openedPages, []);
+  dialogs[0].reply({ action: 'Download with Vortex' });
+  await game.setup({ path: 'C:/Games/OC2' });
+  assert.equal(dialogs.length, 1);
+  assert.equal(listingCalls.length, 1);
+  assert.deepEqual(openedPages, ['https://www.nexusmods.com/site/mods/115?tab=files&file_id=12345&nmm=1']);
+});
+
+test('missing framework uses the known fallback without calling it the latest', async () => {
+  for (const ext of [undefined, { nexusFetchModFiles: async () => { throw new Error('offline'); } },
+    { nexusFetchModFiles: async () => [nexusFile(999, '5.4.99', { category_name: 'ARCHIVED' })] }]) {
+    const { game, dialogs, openedPages } = registerMissing(ext);
+    await game.setup({ path: 'C:/Games/OC2' });
+    assert.equal(dialogs.length, 1);
+    assert.match(dialogs[0].content.text, /Could not verify the latest version/);
+    assert.ok(dialogs[0].content.text.includes(fallbackPage));
+    assert.deepEqual(openedPages, []);
+    dialogs[0].reply({ action: 'Download with Vortex' });
+    await Promise.resolve();
+    assert.deepEqual(openedPages, [fallbackPage]);
+  }
+});
+
+test('a newer Nexus version only notifies for a Vortex-managed, deployed framework', async () => {
+  fs.mkdirSync(testTempRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(testTempRoot, 'oc2-framework-version-'));
+  const staging = path.join(root, 'staging');
+  const gamePath = path.join(root, 'game');
+  try {
+    writeSetupGame(gamePath);
+    const installPath = path.join(staging, 'bepinex-framework');
+    writeSetupGame(installPath);
+    const profileId = 'profile';
+    const modId = 'framework-mod';
+    const state = {
+      settings: { profiles: { activeProfileId: profileId } },
+      persistent: {
+        profiles: { [profileId]: { gameId: installers.GAME_ID, modState: { [modId]: { enabled: true } } } },
+        mods: { [installers.GAME_ID]: { [modId]: {
+          type: installers.FRAMEWORK_TYPE, state: 'installed', installationPath: 'bepinex-framework',
+          attributes: { version: '5.4.22' },
+        } } },
+      },
+    };
+    const notifications = [];
+    const openedPages = [];
+    const api = {
+      getState: () => state,
+      sendNotification: (item) => notifications.push(item),
+      ext: { nexusFetchModFiles: async () => [nexusFile(11579, '5.4.23.5', {
+        name: 'BepInEx v5.4.23.5 Windows x86 (32-bit)',
+        file_name: 'BepInEx_win_x86_5.4.23.5-115-5-4-23-5.zip',
+      })] },
+    };
+    const util = { opn: async (url) => openedPages.push(url) };
+    const check = createFrameworkCheck(api, util, { installPathForGame: () => staging });
+    await check(gamePath, false);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].type, 'info');
+    assert.match(notifications[0].message, /5\.4\.23\.5/);
+    assert.match(notifications[0].message, /installed: 5\.4\.22/);
+    assert.match(notifications[0].message, /No files were changed/);
+    assert.deepEqual(openedPages, []);
+    await check(gamePath, false);
+    assert.equal(notifications.length, 1, 'one reminder per version per session');
+
+    const attributes = state.persistent.mods[installers.GAME_ID][modId].attributes;
+    attributes.version = [5, 4, 23, 5].join('.');
+    const checkAgain = createFrameworkCheck(api, util, { installPathForGame: () => staging });
+    await checkAgain(gamePath, false);
+    assert.equal(notifications.length, 1, 'a current framework has no update');
+
+    attributes.version = '5.4.22';
+    fs.writeFileSync(path.join(installPath, '.doorstop_version'), 'different staging file');
+    await checkAgain(gamePath, false);
+    assert.equal(notifications.length, 1, 'unverified deployment does not get an update reminder');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('setup accepts present x86 dependencies and propagates access errors', async () => {
@@ -221,10 +365,7 @@ test('setup accepts present x86 dependencies and propagates access errors', asyn
   const readyRoot = fs.mkdtempSync(path.join(testTempRoot, 'oc2-setup-ready-'));
   try {
     writeSetupGame(readyRoot);
-    const ready = register({ fs: {
-      ensureDirWritableAsync: async () => {},
-      statAsync: (filePath) => fs.promises.stat(filePath),
-    } });
+    const ready = register({ fs: setupFs });
     await ready.game.setup({ path: readyRoot });
     assert.equal(ready.notifications.length, 0);
   } finally {
@@ -242,13 +383,11 @@ test('setup reports an installed BepInEx loader with x64 bootstrap files as inva
   const wrongRoot = fs.mkdtempSync(path.join(testTempRoot, 'oc2-setup-x64-'));
   try {
     writeSetupGame(wrongRoot, x64Pe());
-    const invalid = register({ fs: {
-      ensureDirWritableAsync: async () => {},
-      statAsync: (filePath) => fs.promises.stat(filePath),
-    } });
+    const invalid = register({ fs: setupFs });
     await invalid.game.setup({ path: wrongRoot });
-    assert.equal(invalid.notifications.length, 1);
-    assert.match(invalid.notifications[0].message, /valid BepInEx Windows x86 framework/);
+    assert.equal(invalid.notifications.length, 0);
+    assert.equal(invalid.dialogs.length, 1);
+    assert.match(invalid.dialogs[0].content.text, /valid BepInEx Windows x86 framework/);
   } finally {
     fs.rmSync(wrongRoot, { recursive: true, force: true });
   }
