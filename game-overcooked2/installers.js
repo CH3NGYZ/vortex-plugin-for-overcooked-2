@@ -173,6 +173,19 @@ function pluginLayout(entries) {
     };
   }
 
+  // The published DIYLevel archive is flat: OC2DIYLevel.dll and common resources
+  // are siblings at ZIP root. Also accept one named DIYLevel/OC2DIYLevel/ wrapper.
+  const diyLevel = entries.find((entry) => /^oc2diylevel\.dll$/i.test(entry.parts.at(-1))
+    && entry.parts.length <= 2);
+  if (diyLevel !== undefined) {
+    const prefix = path.posix.dirname(diyLevel.relative);
+    const common = prefix === '.' ? 'common' : prefix + '/common';
+    if (entries.some((entry) => entry.relative.toLowerCase() === common.toLowerCase()
+      || entry.relative.toLowerCase().startsWith(common.toLowerCase() + '/'))) {
+      return { payload: entries.filter((entry) => !isDocumentation(entry)), diyLevel: prefix === '.' ? '' : prefix };
+    }
+  }
+
   const roots = new Set();
   for (const file of entries.filter((entry) => !isDocumentation(entry))) {
     const index = file.parts.slice(0, -1).findIndex((part, depth) => /^bepinex$/i.test(part)
@@ -366,6 +379,13 @@ function installPlugins(files, destinationPath, gameId, progress, choices, unatt
   const layout = pluginLayout(archiveFiles(files));
   if (layout === undefined) {
     throw new Error('Expected a BepInEx plugin DLL package.');
+  }
+  if (layout.diyLevel !== undefined) {
+    return Promise.resolve({ instructions: copyInstructions(layout.payload.map((file) => {
+      const relative = layout.diyLevel === '' ? file.relative
+        : file.relative.slice(layout.diyLevel.length + 1);
+      return { ...file, destination: PLUGIN_ROOT + '/OC2DIYLevel/' + relative };
+    }), PLUGIN_TYPE) });
   }
   if (layout.mixedMap !== undefined) {
     const set = layout.mixedMap;

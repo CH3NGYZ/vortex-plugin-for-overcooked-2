@@ -56,7 +56,7 @@
 
 框架内容不嵌入扩展，版本兼容性及更新后实际加载仍需在游戏中验证。[BepInEx Nexus Mods 文件列表](https://www.nexusmods.com/site/mods/115?tab=files) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
 
-Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。游戏扩展不安装或提醒缺失的 MOD，也不创建部署目录；实际导入 ZIP 时才根据包结构选择独立 MOD 类型和部署路径。唯一的例外是用户之前明确要求的 BepInEx 独立框架提示：框架缺失或架构错误时提示打开 x86 Nexus 下载页；DIYLevel 仅在特定地图的依赖元数据中声明，不作为全局前置条件。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果仍需游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
+Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。游戏扩展不安装或提醒缺失的 MOD，也不创建部署目录；实际导入 ZIP 时才根据包结构选择独立 MOD 类型和部署路径。BepInEx、DIYLevel、普通插件和地图内容都分别作为独立 MOD；BepInEx 首装/更新提醒仅在此前明确约定的情况下出现。DIYLevel 不作为全局前置条件，应在依赖它的具体地图 Nexus MOD 条目上声明。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果仍需游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
 
 ## 支持的包结构
 
@@ -86,37 +86,67 @@ BepInEx/core/BepInEx.Preloader.dll
 | `BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
 | `Release/BepInEx/plugins/MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/MyMod.dll` |
 | `WeekendTools.zip` 根部的 `Tools.dll` 和 `assets/data.json` | `BepInEx/plugins/WeekendTools/Tools.dll` 和 `BepInEx/plugins/WeekendTools/assets/data.json` |
-| `OC2DIYLevel/OC2DIYLevel.dll` 与 `OC2DIYLevel/common` | 保留整个 `OC2DIYLevel` 目录，作为独立插件安装 |
+| `OC2DIYLevel/OC2DIYLevel.dll` 与 `OC2DIYLevel/common` | `BepInEx/plugins/OC2DIYLevel/`，作为独立插件安装 |
 
-安装器根据 ZIP 的内容决定目标，文件名只用于给混合散装包命名。只含根部 DLL 的包直接部署到 `BepInEx/plugins`；单一普通目录按原层级保留；有不同顶层目录或 DLL 与散装资源混放时，用归档名创建独立子目录，保留其中的相对路径。说明文档不参与布局判定。
+安装器根据 ZIP 的内容决定目标；地图 ZIP 的原始文件名用于给根部散装地图分配稳定目录名。只含根部 DLL 的包直接部署到 `BepInEx/plugins`；单一普通目录按原层级保留；有不同顶层目录或 DLL 与散装资源混放时，用归档名创建独立子目录，保留其中的相对路径。说明文档不参与布局判定。
 
 带 `plugins/` 或 `BepInEx/plugins/` 部署前缀的包只复制该前缀内的内容，不重复套目录；外层说明文档与系统打包杂项不影响识别。混合多个部署根、包含 `BepInEx/config` 或 `patchers` 的非框架包会被拒绝，不会只部署其中一部分。DLL 检测用于选择安装方式，不验证插件的 BepInEx 元数据；请确认 MOD 的来源及适用游戏。
 
 Custom Map 允许和其专用 DLL 放在同一个 ZIP 中。除 DIYLevel 本体外，只要包内能识别出单一地图目录，同时包含 DLL，就按“地图 + 插件”整体安装：地图目录名作为 `<地图名>`，地图目录内文件去掉这一层包装，ZIP 中位于地图目录之外的 DLL 和其他资源保持原相对路径，一并部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`。例如 `BlameTheKeyboard.dll` 加 `keyboard_1.0.0/info_twin_wok` 会分别部署为 `levels/keyboard_1.0.0/BlameTheKeyboard.dll` 与 `levels/keyboard_1.0.0/info_twin_wok`。DIYLevel 本体 MOD 自己的 `OC2DIYLevel.dll + OC2DIYLevel/levels/...` ZIP 仍按独立插件原结构安装，不套入某个地图目录。一个 DLL 包同时混入多个地图根时仍会拒绝，避免无法判断 DLL 应归属哪个地图。
 
-### DIYLevel 地图集
+### 纯地图 ZIP
 
-最小地图集由同一目录中的 `info`（或 `info_…`、`info.bundle` 一类文件）和另一个无扩展名内容文件组成，例如下列目录。
+DIYLevel 纯地图包的发布格式是：地图文件平铺在 ZIP 根目录，**不要额外套一个文件夹**。`info*` 的 AssetBundle 和关卡内容 bundle 同级；地图 ZIP 文件名就是地图集稳定目录名。
 
 ```text
-Weekend/
-├── info
-├── kitchen
-└── textures/
-    └── data
+test_level.zip
+├── info_test_level
+├── s_test_level
+├── s_test_level_2
+├── s_test_level_3
+├── s_test_level_4
+└── s_test_level_5
+
+# Vortex 安装目标
+BepInEx/plugins/OC2DIYLevel/levels/test_level/<上述全部六个文件>
 ```
 
-只含 `information`、README 等普通文件的目录不会被认作地图集。DIYLevel 在游戏内会扫描 `info*` 并尝试加载第一份匹配文件；因此确认候选地图目录后，安装器会检查其中每个 `info*` 的 Unity AssetBundle 签名。遇到普通说明文件或损坏的签名会拒绝安装，避免游戏误读。含 DLL 的完整 `OC2DIYLevel` 插件包保留自带的 `levels` 子树，不当地图单独搬运；其他插件与地图混放、仅有 `levels/` 或仅有 README 的归档不按地图部署。
+纯地图 ZIP 不含 DLL，也不携带 DIYLevel 本体。测试地图应发布为 `test_level.zip`，老游戏移植地图应发布为 `oc1_story.zip`；分别安装成两个独立的地图 MOD。ZIP 根目录只有 `info*` 和同级内容文件时，扩展从原始 ZIP 文件名取 `<地图名>`。ZIP 里包一层 `test_level/` 也可识别，但优先按根目录平铺制作，避免重复目录；内容会被放入同样的稳定地图目录。
 
-| 归档结构 | 地图集目标 |
-| --- | --- |
-| `Weekend/info`、`Weekend/kitchen` | `BepInEx/plugins/OC2DIYLevel/levels/Weekend/` |
-| `Release/Weekend/info`、`Release/Weekend/kitchen` | 同上 |
-| `levels/Weekend/...` | 同上 |
-| `OC2DIYLevel/levels/Weekend/...` | 同上 |
-| `Release/BepInEx/plugins/OC2DIYLevel/levels/Weekend/...` | 同上 |
-| `Weekend.zip` 根部直接包含 `info`、`kitchen` | 从归档名取得 `Weekend`，部署至同上目录 |
-| `Pack/A/info`、`Pack/A/kitchen` 与 `Pack/B/info`、`Pack/B/kitchen` | 分别部署到 `levels/A/` 和 `levels/B/` |
+只含 `information`、README 等普通文件的 ZIP 不会识别为地图。确认布局后扩展验证每个 `info*` 文件的 Unity AssetBundle 签名。一个纯地图包可有多个根部内容 bundle；不同 `info*` 子目录会成为不同地图根。但**地图与 DLL 混装时只支持唯一一个地图根**，否则拒绝，需拆包。
+
+### DIYLevel + 地图 DLL
+
+地图专用 DLL 要和唯一一张地图一起发布为一个地图 MOD。ZIP 只有一个地图根和它的 DLL/资源时，整体落在同一地图目录；根部 DLL 和根部平铺地图（例如 `info_test_level`）也按这个规则处理。地图专用 DLL **不会**被送到普通插件路径。
+
+```text
+TestMap.zip
+├── info_test_level
+├── s_test_level
+└── TestMap.dll
+
+# 全部一起部署
+BepInEx/plugins/OC2DIYLevel/levels/TestMap/<上述三个文件>
+```
+
+若 ZIP 中一个 DLL 同时搭配多个地图根，安装器拒绝猜测 DLL 属于哪张地图，应拆成“一张地图一个包”。DIYLevel 运行时通过文件名查找地图文件时，请让 ZIP 文件名与其内 `info_*` 的地图标识一致，避免下载名与实际地图内部 ID 不一致。
+
+## ZIP 顶层结构与分流
+
+以下均相对于 ZIP 内部；Archive installer 去掉它识别的外层包装后，MOD 自己的目录结构仍需一致。Nexus 页面的类别（例如拟新增的 `Custom Maps`）用作网页整理，不改变下面依据 ZIP 内容的识别规则。
+
+| 独立 Nexus MOD 类型 | 推荐 ZIP 根结构 | 安装目标 |
+| --- | --- | --- |
+| BepInEx 框架 | 根部 `.doorstop_version`、`winhttp.dll`、`doorstop_config.ini`、`BepInEx/core/BepInEx.dll`、`BepInEx/core/BepInEx.Preloader.dll` | 游戏根目录；独立 `BepInEx framework` MOD |
+| DIYLevel 本体（当前 `DIYLevel.zip`） | 根部 `OC2DIYLevel.dll`、`common`、`common01`、`common01_textures`、`common02`、`common03`、`common04`、`LevelEditorStub.dll`、`modules/…` | `BepInEx/plugins/OC2DIYLevel/`；独立 `BepInEx plugin` MOD |
+| 普通 BepInEx 插件（包括街机 MOD、Mod Settings 面板） | 插件 DLL 与它自己的资源，推荐包在唯一插件目录，例如 `MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/`；每个项目单独一个 MOD |
+| 单地图纯资源（当前 `test_level.zip`） | ZIP 根部 `info_test_level`、`s_test_level`…；不带 DLL | `BepInEx/plugins/OC2DIYLevel/levels/test_level/`；独立地图 MOD |
+| 单地图纯资源（当前 `oc1_story.zip`） | ZIP 根部 `info_oc1_story`、`s_oc1_story_1_1`…；不带 DLL | `BepInEx/plugins/OC2DIYLevel/levels/oc1_story/`；独立地图 MOD |
+| 单地图 + 专用 DLL/资源 | 唯一地图根 + 同包 DLL/资源 | 全包进入 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`，作为一个地图 MOD |
+
+`DIYLevel.zip` 当前实际是根部平铺，不是 `OC2DIYLevel/OC2DIYLevel.dll`。安装器会为该独立 MOD 显式建立**单一托管根** `BepInEx/plugins/OC2DIYLevel/`。若作者重打包并加 `DIYLevel/` 或 `OC2DIYLevel/` 一层，会剥掉这一层包装，落盘仍是同一目标。普通插件 ZIP 里不要附带 BepInEx 框架 DLL；框架与各个插件、DIYLevel 本体、街机 MOD、Settings 面板、地图都各自独立安装。
+
+正式发布前确认：ZIP 顶层布局符合表格、地图包不夹带本体 DLL、地图专用 DLL 不拆出地图独立发布、ZIP 文件名与地图 ID 对得上，且先用 Vortex 安装计划确认目标路径。Nexus 的 `Custom Maps` 仅为网页分类建议，不充当 ZIP 安装规范。
 
 地图集名取 `info*` 所在目录的最后一级，外层包装层被移除。地图集内的子目录保留。根部散装地图优先取原始归档名，API 未提供归档路径时使用解压目录名并去掉 `.installing`。请给散装包使用有意义的 ZIP、7z 或 RAR 文件名。`levels.zip` 等通用目录名会提示重新命名。
 

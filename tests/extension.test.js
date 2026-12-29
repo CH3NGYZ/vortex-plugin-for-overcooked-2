@@ -551,6 +551,42 @@ for (const prefix of ['', 'plugins/', 'BepInEx/plugins/', 'Release/BepInEx/plugi
   });
 }
 
+test('the flat DIYLevel distribution preserves the exact managed MOD root', async () => {
+  const files = [
+    'common', 'common01', 'common01_textures', 'common02', 'common03', 'common04',
+    'LevelEditorStub.dll', 'modules/IngredientSplitter/IngredientSplitterMod.dll',
+    'modules/IngredientSplitter/IngredientSplitterStub.dll', 'OC2DIYLevel.dll',
+  ];
+  assert.equal((await installers.testPlugins(files, 'overcooked2')).supported, true);
+  const result = await installers.installPlugins(files, '', 'overcooked2');
+  assert.equal(result.instructions.at(-1).value, installers.PLUGIN_TYPE);
+  assert.deepEqual(destinations(result), files.map((file) => 'BepInEx/plugins/OC2DIYLevel/' + file));
+
+  const wrapped = files.map((file) => 'DIYLevel/' + file);
+  assert.deepEqual(destinations(await installers.installPlugins(wrapped, '', 'overcooked2')),
+    files.map((file) => 'BepInEx/plugins/OC2DIYLevel/' + file));
+});
+
+test('flat pure-map packages use their archive name as the map root', async () => {
+  const levels = [[1, 6], [2, 4], [3, 4], [4, 4], [5, 6], [6, 4]];
+  const story = ['info_oc1_story'];
+  for (let level = 1; level <= levels.length; level += 1) {
+    for (let stage = 1; stage <= levels[level - 1][1]; stage += 1) {
+      story.push(`s_oc1_story_${level}_${stage}`);
+    }
+  }
+  for (const [archive, files] of [
+    ['test_level.zip', ['info_test_level', 's_test_level', 's_test_level_2', 's_test_level_3', 's_test_level_4', 's_test_level_5']],
+    ['oc1_story.zip', story],
+  ]) {
+    assert.equal((await installers.testMaps(files, 'overcooked2')).supported, true);
+    const result = await installMap(files, archive);
+    assert.equal(result.instructions.at(-1).value, installers.MAP_TYPE);
+    assert.deepEqual(destinations(result), files.map((file) =>
+      'BepInEx/plugins/OC2DIYLevel/levels/' + path.basename(archive, '.zip') + '/' + file));
+  }
+});
+
 test('flat DLLs, Windows separators and independently supplied DIYLevel directory deploy correctly', async () => {
   assert.deepEqual(destinations(await installers.installPlugins(['Mod.dll'], '', 'overcooked2')), ['BepInEx/plugins/Mod.dll']);
   assert.deepEqual(destinations(await installers.installPlugins([
