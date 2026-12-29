@@ -440,6 +440,39 @@ test('loader archives and mixed plugin roots produce an actionable error', () =>
   }
 });
 
+test('custom map plus DLL packages deploy together under the map directory', async () => {
+  const files = [
+    'BlameTheKeyboard.dll',
+    'keyboard_1.0.0/info_twin_wok',
+    'keyboard_1.0.0/s_tw_cargo_easy',
+    'keyboard_1.0.0/s_tw_cargo_hard',
+  ];
+  assert.equal((await installers.testMaps(files, 'overcooked2')).supported, false);
+  assert.equal((await installers.testPlugins(files, 'overcooked2')).supported, true);
+  const result = await installRegistered(files, 'Keyboard_v1.0.0.zip');
+  assert.equal(result.handler, 'oc2-bepinex-plugins');
+  assert.equal(result.instructions.at(-1).value, installers.MAP_TYPE);
+  assert.deepEqual(destinations(result), [
+    'BepInEx/plugins/OC2DIYLevel/levels/keyboard_1.0.0/BlameTheKeyboard.dll',
+    'BepInEx/plugins/OC2DIYLevel/levels/keyboard_1.0.0/info_twin_wok',
+    'BepInEx/plugins/OC2DIYLevel/levels/keyboard_1.0.0/s_tw_cargo_easy',
+    'BepInEx/plugins/OC2DIYLevel/levels/keyboard_1.0.0/s_tw_cargo_hard',
+  ]);
+});
+
+test('DIYLevel itself keeps its own plugin tree when it bundles maps', async () => {
+  const files = [
+    'OC2DIYLevel/OC2DIYLevel.dll',
+    'OC2DIYLevel/common/data',
+    'OC2DIYLevel/levels/Weekend/info',
+    'OC2DIYLevel/levels/Weekend/kitchen',
+  ];
+  const result = await installRegistered(files);
+  assert.equal(result.handler, 'oc2-bepinex-plugins');
+  assert.equal(result.instructions.at(-1).value, installers.PLUGIN_TYPE);
+  assert.deepEqual(destinations(result), files.map((file) => 'BepInEx/plugins/' + file));
+});
+
 test('unsafe paths and case-insensitive file collisions are rejected', async () => {
   for (const file of ['../Mod.dll', '/Mod.dll', 'C:\\Mod.dll', 'Set/../Mod.dll',
     'Set/CON.dll', 'Set/file./Mod.dll', 'Set//Mod.dll', 'Set/Mod.dll:stream']) {
@@ -581,9 +614,6 @@ test('registered selection rejects incompatible roots before a handler can deplo
     ['Release/plugins/Mod.dll', 'Other/plugins/assets/data'],
     ['A/plugins/One.dll', 'B/plugins/Two.dll'],
     ['BepInEx/plugins/Mod.dll', 'BepInEx/config/settings.cfg'],
-    ['Mod.dll', 'levels/Set/info', 'levels/Set/kitchen'],
-    ['BepInEx/plugins/Mod.dll', 'BepInEx/plugins/OC2DIYLevel/levels/Set/info',
-      'BepInEx/plugins/OC2DIYLevel/levels/Set/kitchen'],
     ['Set/info', 'Set/kitchen', 'unrelated/assets/data'],
     ['Set/info', 'Set/kitchen', 'BepInEx/config/settings.cfg'],
     ['info', 'kitchen', 'BepInEx/config/settings.cfg'],

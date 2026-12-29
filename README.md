@@ -87,6 +87,8 @@ BepInEx/core/BepInEx.Preloader.dll
 
 带 `plugins/` 或 `BepInEx/plugins/` 部署前缀的包只复制该前缀内的内容，不重复套目录；外层说明文档与系统打包杂项不影响识别。混合多个部署根、包含 `BepInEx/config` 或 `patchers` 的非框架包会被拒绝，不会只部署其中一部分。DLL 检测用于选择安装方式，不验证插件的 BepInEx 元数据；请确认 MOD 的来源及适用游戏。
 
+Custom Map 允许和其专用 DLL 放在同一个 ZIP 中。除 DIYLevel 本体外，只要包内能识别出单一地图目录，同时包含 DLL，就按“地图 + 插件”整体安装：地图目录名作为 `<地图名>`，地图目录内文件去掉这一层包装，ZIP 中位于地图目录之外的 DLL 和其他资源保持原相对路径，一并部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`。例如 `BlameTheKeyboard.dll` 加 `keyboard_1.0.0/info_twin_wok` 会分别部署为 `levels/keyboard_1.0.0/BlameTheKeyboard.dll` 与 `levels/keyboard_1.0.0/info_twin_wok`。DIYLevel 自己的 `OC2DIYLevel.dll + OC2DIYLevel/levels/...` 仍按独立插件原结构安装，不套入某个地图目录。一个 DLL 包同时混入多个地图根时仍会拒绝，避免无法判断 DLL 应归属哪个地图。
+
 ### DIYLevel 地图集
 
 最小地图集由同一目录中的 `info`（或 `info_…`、`info.bundle` 一类文件）和另一个无扩展名内容文件组成，例如下列目录。

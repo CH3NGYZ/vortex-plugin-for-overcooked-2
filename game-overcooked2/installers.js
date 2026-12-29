@@ -156,6 +156,23 @@ function pluginLayout(entries) {
     || /(^|\/)(?:doorstop_config\.ini|\.doorstop_version)$/i.test(file.relative))) {
     throw new Error('Install the BepInEx loader, patchers and configuration separately. Use a plugin-only package.');
   }
+
+  const maps = mapCandidates(entries);
+  const names = new Set(entries.map((file) => file.relative.toLowerCase()));
+  const diyLevelOwnsMaps = maps.length > 0 && maps.every((set) => {
+    const match = /^((?:.*\/)?oc2diylevel)\/levels\/[^/]+$/i.exec(set.root);
+    return match && names.has(match[1].toLowerCase() + '/oc2diylevel.dll');
+  });
+  if (maps.length > 0 && !diyLevelOwnsMaps) {
+    if (maps.length !== 1) {
+      throw new Error('The archive mixes one plugin payload with multiple map roots. Package each custom map separately.');
+    }
+    return {
+      payload: entries.filter((entry) => !isDocumentation(entry)),
+      mixedMap: maps[0],
+    };
+  }
+
   const roots = new Set();
   for (const file of entries.filter((entry) => !isDocumentation(entry))) {
     const index = file.parts.slice(0, -1).findIndex((part, depth) => /^bepinex$/i.test(part)
@@ -170,14 +187,6 @@ function pluginLayout(entries) {
   }
   const root = [...roots][0] || '';
   const payload = filesUnderRoot(entries, root);
-  const maps = mapCandidates(entries);
-  const names = new Set(payload.map((file) => file.relative.toLowerCase()));
-  if (maps.some((set) => {
-    const match = /^((?:.*\/)?oc2diylevel)\/levels\/[^/]+$/i.exec(set.root);
-    return !match || !names.has(match[1].toLowerCase() + '/oc2diylevel.dll');
-  })) {
-    throw new Error('The archive mixes plugins and map roots. Split the package first.');
-  }
 
   // As in ModManager, give mixed loose payloads their own folder. Single directories
   // already have a namespace, and archives of only root DLLs can deploy directly.
@@ -357,6 +366,23 @@ function installPlugins(files, destinationPath, gameId, progress, choices, unatt
   const layout = pluginLayout(archiveFiles(files));
   if (layout === undefined) {
     throw new Error('Expected a BepInEx plugin DLL package.');
+  }
+  if (layout.mixedMap !== undefined) {
+    const set = layout.mixedMap;
+    const name = set.root === '.'
+      ? archiveDirectoryName(archivePath, destinationPath)
+      : path.posix.basename(set.root);
+    if (/^(levels|plugins|bepinex|oc2diylevel)$/i.test(name)) {
+      throw new Error('Give the custom map package its own named directory or a descriptive archive name.');
+    }
+    const prefix = set.root === '.' ? '' : set.root + '/';
+    const outputs = layout.payload.map((file) => {
+      const relative = prefix !== '' && file.relative.toLowerCase().startsWith(prefix.toLowerCase())
+        ? file.relative.slice(prefix.length)
+        : file.relative;
+      return { ...file, destination: MAP_ROOT + '/' + name + '/' + relative };
+    });
+    return Promise.resolve({ instructions: copyInstructions(outputs, MAP_TYPE) });
   }
   const target = layout.needsDirectory
     ? PLUGIN_ROOT + '/' + archiveDirectoryName(archivePath, destinationPath) : PLUGIN_ROOT;
