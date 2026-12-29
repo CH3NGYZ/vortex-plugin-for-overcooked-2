@@ -138,13 +138,13 @@ BepInEx/plugins/OC2DIYLevel/levels/TestMap/<上述三个文件>
 | 独立 Nexus MOD 类型 | 推荐 ZIP 根结构 | 安装目标 |
 | --- | --- | --- |
 | BepInEx 框架 | 根部 `.doorstop_version`、`winhttp.dll`、`doorstop_config.ini`、`BepInEx/core/BepInEx.dll`、`BepInEx/core/BepInEx.Preloader.dll` | 游戏根目录；独立 `BepInEx framework` MOD |
-| DIYLevel 本体（当前 `DIYLevel.zip`） | 根部 `OC2DIYLevel.dll`、`common`、`common01`、`common01_textures`、`common02`、`common03`、`common04`、`LevelEditorStub.dll`、`modules/…` | `BepInEx/plugins/OC2DIYLevel/`；独立 `BepInEx plugin` MOD |
+| DIYLevel 本体（已重打包 `OC2DIYLevel.zip`） | `BepInEx/plugins/OC2DIYLevel/OC2DIYLevel.dll`、同目录 `common*`、`LevelEditorStub.dll`、`modules/…` | `BepInEx/plugins/OC2DIYLevel/`；独立 `BepInEx plugin` MOD |
 | 普通 BepInEx 插件（包括街机 MOD、Mod Settings 面板） | 插件 DLL 与它自己的资源，推荐包在唯一插件目录，例如 `MyMod/MyMod.dll` | `BepInEx/plugins/MyMod/`；每个项目单独一个 MOD |
 | 单地图纯资源（当前 `test_level.zip`） | ZIP 根部 `info_test_level`、`s_test_level`…；不带 DLL | `BepInEx/plugins/OC2DIYLevel/levels/test_level/`；独立地图 MOD |
 | 单地图纯资源（当前 `oc1_story.zip`） | ZIP 根部 `info_oc1_story`、`s_oc1_story_1_1`…；不带 DLL | `BepInEx/plugins/OC2DIYLevel/levels/oc1_story/`；独立地图 MOD |
 | 单地图 + 专用 DLL/资源 | 唯一地图根 + 同包 DLL/资源 | 全包进入 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`，作为一个地图 MOD |
 
-`DIYLevel.zip` 当前实际是根部平铺，不是 `OC2DIYLevel/OC2DIYLevel.dll`。安装器会为该独立 MOD 显式建立**单一托管根** `BepInEx/plugins/OC2DIYLevel/`。若作者重打包并加 `DIYLevel/` 或 `OC2DIYLevel/` 一层，会剥掉这一层包装，落盘仍是同一目标。普通插件 ZIP 里不要附带 BepInEx 框架 DLL；框架与各个插件、DIYLevel 本体、街机 MOD、Settings 面板、地图都各自独立安装。
+已重打包的 `OC2DIYLevel.zip` 使用上表的 `BepInEx/plugins/OC2DIYLevel/` 前缀。普通插件 Installer 剥掉 `BepInEx/plugins/`，再将 `OC2DIYLevel/...` 安装到游戏相同路径；不需要裸根 DIYLevel 专用识别逻辑。普通插件 ZIP 里不要附带 BepInEx 框架 DLL；框架与各个插件、DIYLevel 本体、街机 MOD、Settings 面板、地图都各自独立安装。
 
 正式发布前确认：ZIP 顶层布局符合表格、地图包不夹带本体 DLL、地图专用 DLL 不拆出地图独立发布、ZIP 文件名与地图 ID 对得上，且先用 Vortex 安装计划确认目标路径。Nexus 的 `Custom Maps` 仅为网页分类建议，不充当 ZIP 安装规范。
 

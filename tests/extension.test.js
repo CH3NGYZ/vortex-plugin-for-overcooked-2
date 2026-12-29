@@ -551,20 +551,28 @@ for (const prefix of ['', 'plugins/', 'BepInEx/plugins/', 'Release/BepInEx/plugi
   });
 }
 
-test('the flat DIYLevel distribution preserves the exact managed MOD root', async () => {
+test('repackaged DIYLevel BepInEx/plugins tree keeps one correct managed root', async () => {
   const files = [
-    'common', 'common01', 'common01_textures', 'common02', 'common03', 'common04',
-    'LevelEditorStub.dll', 'modules/IngredientSplitter/IngredientSplitterMod.dll',
-    'modules/IngredientSplitter/IngredientSplitterStub.dll', 'OC2DIYLevel.dll',
+    'BepInEx/plugins/OC2DIYLevel/common', 'BepInEx/plugins/OC2DIYLevel/common01',
+    'BepInEx/plugins/OC2DIYLevel/common01_textures', 'BepInEx/plugins/OC2DIYLevel/common02',
+    'BepInEx/plugins/OC2DIYLevel/common03', 'BepInEx/plugins/OC2DIYLevel/common04',
+    'BepInEx/plugins/OC2DIYLevel/LevelEditorStub.dll',
+    'BepInEx/plugins/OC2DIYLevel/modules/IngredientSplitter/IngredientSplitterMod.dll',
+    'BepInEx/plugins/OC2DIYLevel/modules/IngredientSplitter/IngredientSplitterStub.dll',
+    'BepInEx/plugins/OC2DIYLevel/OC2DIYLevel.dll',
   ];
   assert.equal((await installers.testPlugins(files, 'overcooked2')).supported, true);
   const result = await installers.installPlugins(files, '', 'overcooked2');
   assert.equal(result.instructions.at(-1).value, installers.PLUGIN_TYPE);
-  assert.deepEqual(destinations(result), files.map((file) => 'BepInEx/plugins/OC2DIYLevel/' + file));
-
-  const wrapped = files.map((file) => 'DIYLevel/' + file);
-  assert.deepEqual(destinations(await installers.installPlugins(wrapped, '', 'overcooked2')),
-    files.map((file) => 'BepInEx/plugins/OC2DIYLevel/' + file));
+  assert.deepEqual(destinations(result), files);
+  const legacyFlat = ['common', 'common01', 'OC2DIYLevel.dll'];
+  assert.equal((await installers.testPlugins(legacyFlat, 'overcooked2')).supported, true,
+    'a DLL package may still be handled by the generic plugin installer');
+  assert.deepEqual(destinations(await installers.installPlugins(legacyFlat, '', 'overcooked2',
+    undefined, undefined, undefined, 'legacy-flat.zip')),
+  ['BepInEx/plugins/legacy-flat/common', 'BepInEx/plugins/legacy-flat/common01',
+    'BepInEx/plugins/legacy-flat/OC2DIYLevel.dll'],
+  'the old flat layout has no dedicated DIYLevel routing');
 });
 
 test('flat pure-map packages use their archive name as the map root', async () => {
