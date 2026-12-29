@@ -146,8 +146,6 @@ function writeSetupGame(rootPath, hookContents = x86Pe()) {
     ['doorstop_config.ini', Buffer.from('targetAssembly=BepInEx\\\\core\\\\BepInEx.Preloader.dll')],
     ['BepInEx/core/BepInEx.dll', x86Pe()],
     ['BepInEx/core/BepInEx.Preloader.dll', x86Pe()],
-    ['BepInEx/plugins/OC2DIYLevel/OC2DIYLevel.dll', Buffer.from('test')],
-    ['BepInEx/plugins/OC2DIYLevel/common/.keep', Buffer.from('test')],
   ];
   for (const [relative, contents] of files) {
     const filePath = path.join(rootPath, ...relative.split('/'));
@@ -243,6 +241,10 @@ test('Nexus selection ranks numeric 5.4 versions, including a fourth component',
   const result = latestFramework(candidates.reverse());
   assert.equal(result.id, 71);
   assert.deepEqual(result.version.parts, [5, 4, 23, 5]);
+  assert.deepEqual(latestFramework([nexusFile('11579', '5.4.23.5', {
+    file_version: '5.4.23.5', category_id: '1', category_name: 'MAIN',
+    name: 'BepInEx v5.4.23.5 Windows x86 (32-bit)',
+  })]).version.parts, [5, 4, 23, 5]);
 });
 
 test('Nexus selection rejects ambiguous architecture, prereleases and ineligible rows', () => {
@@ -253,14 +255,16 @@ test('Nexus selection rejects ambiguous architecture, prereleases and ineligible
       'BepInEx_win_x86_macos.zip'].map((file_name) => ({ file_name })),
     { name: 'Linux x86' }, { name: 'BepInEx Windows x86 (Beta)' },
     ...['5.5.1', '6.0.0', '5.4.99-beta.1', '5.4.99.1-preview', '5.4.99.1.2', '5.4'].map((version) => ({ version })),
-    { category_id: 4 }, { category_id: 6 }, { category_name: 'OLD_VERSION' }, { category_name: 'ARCHIVED' },
+    { category_id: 4 }, { category_id: 6 }, { category_name: 'UPDATE' }, { category_name: 'MISCELLANEOUS' },
+    { category_name: 'OLD_VERSION' }, { category_name: 'ARCHIVED' },
     { category_name: null }, { category_id: undefined, category_name: undefined },
+    { category_id: '1', category_name: 'UPDATE' }, { archived: true }, { archived: 1 },
     { is_downloadable: false }, { downloadable: false }, { is_archived: true }, { file_id: 0 },
   ];
   for (const row of rejected) assert.equal(latestFramework([nexusFile(100, '5.4.99', row)]), undefined, JSON.stringify(row));
 });
 
-test('first setup offers the selected Nexus file while still warning independently about DIYLevel', async () => {
+test('managing the game never prompts for DIYLevel and offers BepInEx only as its own MOD', async () => {
   const directories = [];
   const listingCalls = [];
   const { game, notifications, dialogs, openedPages } = registerMissing({
@@ -270,11 +274,9 @@ test('first setup offers the selected Nexus file while still warning independent
     },
   }, async (directory) => directories.push(slash(directory)));
   await game.setup({ path: 'C:/Games/OC2' });
-  assert.deepEqual(directories, ['C:/Games/OC2/BepInEx/plugins']);
+  assert.deepEqual(directories, [], 'game management creates no plugin or dependency folders');
   assert.deepEqual(listingCalls, [['site', 115]]);
-  assert.equal(notifications.length, 1);
-  assert.match(notifications[0].message, /DIYLevel common assets/);
-  assert.doesNotMatch(notifications[0].message, /BepInEx Windows x86/);
+  assert.equal(notifications.length, 0, 'DIYLevel is not a game-management dependency');
   assert.equal(dialogs.length, 1);
   assert.match(dialogs[0].content.text, /5\.4\.24/);
   assert.match(dialogs[0].content.text, /file_id=12345/);

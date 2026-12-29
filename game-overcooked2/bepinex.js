@@ -6,6 +6,7 @@ const { GAME_ID, FRAMEWORK_TYPE, FRAMEWORK_DEPENDENCIES } = require('./installer
 
 const NEXUS_MOD_ID = 115;
 const FALLBACK_FILE_ID = 11579;
+const DOWNLOAD_CATEGORIES = new Set(['MAIN', 'OPTIONAL']);
 const FILE_CATEGORIES = { 1: 'MAIN', 2: 'UPDATE', 3: 'OPTIONAL', 5: 'MISCELLANEOUS' };
 const nexusDownloadPage = (id) =>
   `https://www.nexusmods.com/site/mods/${NEXUS_MOD_ID}?tab=files&file_id=${id}&nmm=1`;
@@ -26,14 +27,21 @@ function compareVersions(left, right) {
 }
 
 function isDownloadable(file) {
-  const idCategory = Object.hasOwn(FILE_CATEGORIES, file.category_id) ? FILE_CATEGORIES[file.category_id] : undefined;
-  const nameCategory = typeof file.category_name === 'string'
-    ? file.category_name.trim().toUpperCase() : undefined;
-  return (file.category_id === undefined || idCategory !== undefined)
-    && (file.category_name === undefined || Object.values(FILE_CATEGORIES).includes(nameCategory))
+  const rawCategoryId = typeof file.category_id === 'string' && /^\d+$/.test(file.category_id)
+    ? Number(file.category_id) : file.category_id;
+  const idCategory = Object.hasOwn(FILE_CATEGORIES, rawCategoryId) ? FILE_CATEGORIES[rawCategoryId] : undefined;
+  const nameCategory = [file.category_name, file.category].find((value) => typeof value === 'string')
+    ?.trim().toUpperCase();
+  return (rawCategoryId === undefined || idCategory !== undefined)
+    && (file.category_name === undefined || typeof file.category_name === 'string')
+    && (file.category === undefined || typeof file.category === 'string')
+    && (file.category_name === undefined || file.category === undefined
+      || file.category_name.trim().toUpperCase() === file.category.trim().toUpperCase())
     && (idCategory !== undefined || nameCategory !== undefined)
     && (idCategory === undefined || nameCategory === undefined || idCategory === nameCategory)
-    && file.is_downloadable !== false && file.downloadable !== false && file.is_archived !== true;
+    && DOWNLOAD_CATEGORIES.has(idCategory ?? nameCategory)
+    && file.is_downloadable !== false && file.downloadable !== false
+    && file.is_archived !== true && file.is_archived !== 1 && file.archived !== true && file.archived !== 1;
 }
 
 function isWindowsX86(file) {
@@ -55,15 +63,19 @@ function latestFramework(files) {
   if (!Array.isArray(files)) return undefined;
   let latest;
   for (const file of files) {
-    if (!file || !Number.isSafeInteger(file.file_id) || file.file_id <= 0
+    const id = typeof file?.file_id === 'string' && /^\d+$/.test(file.file_id)
+      ? Number(file.file_id) : file?.file_id;
+    if (!file || !Number.isSafeInteger(id) || id <= 0
       || !isDownloadable(file) || !isWindowsX86(file)) continue;
-    // Nexus sometimes uses a release codename; the display name still gives the version.
-    const version = parseVersion(file.version) ?? (/^public-ip-[a-z]+$/i.test(file.version)
-      ? parseVersion(/^BepInEx\s+v?(\d+(?:\.\d+){2,3})\s+(?:Win|Windows)\b/i.exec(file.name)?.[1])
-      : undefined);
+    // Nexus file rows use version/file_version labels; the display name may carry the numeric release.
+    const label = [file.file_version, file.version].find((value) => typeof value === 'string');
+    const names = [file.name, file.file_name].filter((value) => typeof value === 'string');
+    const releaseName = names.map((name) => /BepInEx[^0-9]{0,24}v?(\d+(?:\.\d+){2,3})/i.exec(name)?.[1])
+      .find((value) => value !== undefined);
+    const version = parseVersion(label) ?? parseVersion(releaseName);
     if (version?.parts[0] !== 5 || version.parts[1] !== 4) continue;
     const order = latest ? compareVersions(version, latest.version) : 1;
-    if (order > 0 || (order === 0 && file.file_id > latest.id)) latest = { id: file.file_id, version };
+    if (order > 0 || (order === 0 && id > latest.id)) latest = { id, version };
   }
   return latest;
 }

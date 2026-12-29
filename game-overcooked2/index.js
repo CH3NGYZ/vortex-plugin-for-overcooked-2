@@ -37,29 +37,8 @@ function main(context) {
     environment: { SteamAPPId: STEAM_APP_ID },
     details: { steamAppId: Number(STEAM_APP_ID) },
     setup: async (discovery) => {
-      await fs.ensureDirWritableAsync(path.join(discovery.path, 'BepInEx', 'plugins'));
-      const diyDependencies = [
-        ['DIYLevel (required for maps)', path.join('BepInEx', 'plugins', 'OC2DIYLevel', 'OC2DIYLevel.dll')],
-        ['DIYLevel common assets (required for maps)', path.join('BepInEx', 'plugins', 'OC2DIYLevel', 'common')],
-      ];
-      const missingDiy = [];
-      for (const [name, relative] of diyDependencies) {
-        try {
-          await fs.statAsync(path.join(discovery.path, relative));
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-          missingDiy.push(name);
-        }
-      }
-      if (missingDiy.length > 0) {
-        context.api.sendNotification({
-          id: 'overcooked2-dependencies',
-          type: 'warning',
-          title: 'Overcooked 2 dependencies',
-          message: 'Install separately using the authors’ instructions. Missing components — '
-            + missingDiy.join(', ') + '. DIYLevel must be in BepInEx/plugins/OC2DIYLevel for map deployment.',
-        });
-      }
+      // Keep BepInEx independently managed, but never prompt for DIYLevel merely because
+      // Vortex starts managing the game; only an individual map may require that MOD.
       await checkFramework(discovery.path, !(await hasValidFramework(discovery.path)));
     },
   });

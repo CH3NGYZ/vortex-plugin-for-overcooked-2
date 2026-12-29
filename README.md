@@ -1,6 +1,6 @@
 # Vortex plugin for Overcooked! 2
 
-为 Vortex 提供《胡闹厨房 2》（Overcooked! 2）的游戏发现、BepInEx 插件和 DIYLevel 地图集安装支持。
+为 Vortex 提供《胡闹厨房 2》（Overcooked! 2）的游戏发现和 MOD ZIP 结构识别，并把各类包安装到对应位置。
 
 ## 手动加载
 
@@ -39,8 +39,9 @@
 - **BepInEx 框架**负责加载游戏插件。扩展从 [Nexus Mods 上的 BepInEx 文件列表](https://www.nexusmods.com/site/mods/115?tab=files) 筛选 Windows x86 的 `5.4.x` 正式版。不会在后台下载或捆绑框架。
 - Overcooked! 2 本机 `Overcooked2.exe` 的 PE Machine 是 `0x014C`，必须使用 Windows x86（32 位）包，不使用 x64 或 BepInEx 6。
 - 框架包必须包含根部 `.doorstop_version`、`winhttp.dll`、`doorstop_config.ini`、`BepInEx/core/BepInEx.dll` 与 `BepInEx/core/BepInEx.Preloader.dll`。安装时会检查 Windows hook、core assembly 和 Preloader 的 PE Machine，非 x86 或缺少启动文件的 loader 包会被拒绝。
-- **普通 MOD**以 BepInEx 插件 DLL 及其随附资源组成，作为独立的 `BepInEx plugin` MOD 部署到 `BepInEx/plugins`。
-- **DIYLevel**是地图内容所需的独立插件。其完整安装目录应为 `BepInEx/plugins/OC2DIYLevel`，其中至少包含 `OC2DIYLevel.dll` 与作者提供的 `common` 资源。其他随附依赖仍按作者说明配置。
+- **普通插件、街机 MOD 和 Mod Settings 面板**都应各自作为独立 MOD 管理；如果它们以 BepInEx 插件包发布，就分别解压到各自的 `BepInEx plugin` MOD 目录，部署到 `BepInEx/plugins`。不要把这些 MOD 合并进游戏扩展。
+- **自定义地图**同样作为独立地图 MOD 管理。若具体地图依赖 DIYLevel，应在该地图的 Nexus Requirements 声明该依赖，而不是让扩展对所有游戏显示全局提醒。
+- **DIYLevel 本体**是单独的 MOD，不是扩展自身要装的依赖。地图包若需要它，应由该地图的 Nexus MOD 页明确声明 Requirement（或由用户单独安装）；仅仅开始管理游戏时不提醒安装 DIYLevel。其完整安装目录应为 `BepInEx/plugins/OC2DIYLevel`，其中至少包含 `OC2DIYLevel.dll` 与作者提供的 `common` 资源。
 - **地图集**只提供关卡内容，作为独立的 `DIYLevel map set` MOD 部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图集名>`。
 
 ### BepInEx 首次安装与更新提示
@@ -55,7 +56,7 @@
 
 框架内容不嵌入扩展，版本兼容性及更新后实际加载仍需在游戏中验证。[BepInEx Nexus Mods 文件列表](https://www.nexusmods.com/site/mods/115?tab=files) · [BepInEx 安装说明](https://docs.bepinex.dev/articles/user_guide/installation/index.html)
 
-Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。管理游戏时，扩展准备插件目标目录，并对缺少的依赖显示警告。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果需要游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
+Vortex API 方案把 `queryModPath` 设为游戏根目录 `.`，每个安装器返回完整的相对目标路径，并通过 `setmodtype` 区分框架、插件和地图。Vortex 官方 `modtype-bepinex` 扩展使用同样的根目录安装器与独立 mod type 模式。游戏扩展不安装或提醒缺失的 MOD，也不创建部署目录；实际导入 ZIP 时才根据包结构选择独立 MOD 类型和部署路径。唯一的例外是用户之前明确要求的 BepInEx 独立框架提示：框架缺失或架构错误时提示打开 x86 Nexus 下载页；DIYLevel 仅在特定地图的依赖元数据中声明，不作为全局前置条件。检查依据是文件存在性和框架 PE 架构，实际版本兼容性与加载结果仍需游戏内验证。地图检测参考 MOD 管理器的 `info` / `info_` 布局，并保留 DIYLevel 0.10/0.11 对 `info.bundle` 等文件名的兼容。自动地图测试使用合成文件。
 
 ## 支持的包结构
 
@@ -71,7 +72,7 @@ BepInEx/core/BepInEx.dll
 BepInEx/core/BepInEx.Preloader.dll
 ```
 
-框架安装器保留这些文件的完整相对结构，将 `winhttp.dll` 与 `BepInEx` 目录放在 `Overcooked2.exe` 同级。它会把框架登记为单独的 `BepInEx framework` MOD。扩展只支持手动下载后导入，当前没有自动加载或静默联网下载流程。
+框架安装器保留这些文件的完整相对结构，将 `winhttp.dll` 与 `BepInEx` 目录放在 `Overcooked2.exe` 同级，并把框架登记为单独的 `BepInEx framework` MOD。缺失时可从 Nexus 页面发起 Vortex 下载，但扩展不会在后台静默下载、安装或替换框架。
 
 ### BepInEx 插件
 
@@ -91,7 +92,7 @@ BepInEx/core/BepInEx.Preloader.dll
 
 带 `plugins/` 或 `BepInEx/plugins/` 部署前缀的包只复制该前缀内的内容，不重复套目录；外层说明文档与系统打包杂项不影响识别。混合多个部署根、包含 `BepInEx/config` 或 `patchers` 的非框架包会被拒绝，不会只部署其中一部分。DLL 检测用于选择安装方式，不验证插件的 BepInEx 元数据；请确认 MOD 的来源及适用游戏。
 
-Custom Map 允许和其专用 DLL 放在同一个 ZIP 中。除 DIYLevel 本体外，只要包内能识别出单一地图目录，同时包含 DLL，就按“地图 + 插件”整体安装：地图目录名作为 `<地图名>`，地图目录内文件去掉这一层包装，ZIP 中位于地图目录之外的 DLL 和其他资源保持原相对路径，一并部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`。例如 `BlameTheKeyboard.dll` 加 `keyboard_1.0.0/info_twin_wok` 会分别部署为 `levels/keyboard_1.0.0/BlameTheKeyboard.dll` 与 `levels/keyboard_1.0.0/info_twin_wok`。DIYLevel 自己的 `OC2DIYLevel.dll + OC2DIYLevel/levels/...` 仍按独立插件原结构安装，不套入某个地图目录。一个 DLL 包同时混入多个地图根时仍会拒绝，避免无法判断 DLL 应归属哪个地图。
+Custom Map 允许和其专用 DLL 放在同一个 ZIP 中。除 DIYLevel 本体外，只要包内能识别出单一地图目录，同时包含 DLL，就按“地图 + 插件”整体安装：地图目录名作为 `<地图名>`，地图目录内文件去掉这一层包装，ZIP 中位于地图目录之外的 DLL 和其他资源保持原相对路径，一并部署到 `BepInEx/plugins/OC2DIYLevel/levels/<地图名>/`。例如 `BlameTheKeyboard.dll` 加 `keyboard_1.0.0/info_twin_wok` 会分别部署为 `levels/keyboard_1.0.0/BlameTheKeyboard.dll` 与 `levels/keyboard_1.0.0/info_twin_wok`。DIYLevel 本体 MOD 自己的 `OC2DIYLevel.dll + OC2DIYLevel/levels/...` ZIP 仍按独立插件原结构安装，不套入某个地图目录。一个 DLL 包同时混入多个地图根时仍会拒绝，避免无法判断 DLL 应归属哪个地图。
 
 ### DIYLevel 地图集
 
