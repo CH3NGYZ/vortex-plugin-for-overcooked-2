@@ -1,0 +1,117 @@
+name: Publish Vortex extension to Nexus Mods
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-site-3092
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event.created && !github.event.deleted
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: '24'
+
+      - name: Validate release version
+        id: release
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw "Expected a vMAJOR.MINOR.PATCH tag, got '$tag'."
+          }
+          $version = $tag.Substring(1)
+          $manifest = Get-Content -Raw -LiteralPath 'game-overcooked2/info.json' | ConvertFrom-Json
+          if ($manifest.version -cne $version) {
+            throw "Tag '$tag' does not match info.json version '$($manifest.version)'."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Test the extension
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --check game-overcooked2/index.js
+          node --check game-overcooked2/installers.js
+          node --check tests/extension.test.js
+          node --test tests/extension.test.js
+
+      - name: Build and verify ZIP
+        id: package
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $files = @('gameart.png', 'index.js', 'info.json', 'installers.js')
+          $source = 'game-overcooked2'
+          $paths = $files | ForEach-Object { Join-Path $source $_ }
+          $zip = Join-Path $env:RUNNER_TEMP "overcooked2-vortex-extension-$env:VERSION.zip"
+          Compress-Archive -LiteralPath $paths -DestinationPath $zip -ErrorAction Stop
+
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $actual = @($archive.Entries | ForEach-Object FullName | Sort-Object)
+            if (($actual -join '|') -cne (($files | Sort-Object) -join '|')) {
+              throw "Unexpected ZIP contents: $($actual -join ', ')"
+            }
+            foreach ($file in $files) {
+              $stream = $archive.GetEntry($file).Open()
+              try {
+                $packedHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+              } finally {
+                $stream.Dispose()
+              }
+              $sourceHash = (Get-FileHash -LiteralPath (Join-Path $source $file) -Algorithm SHA256).Hash
+              if ($packedHash -cne $sourceHash) { throw "ZIP entry does not match tested source: $file" }
+            }
+            $reader = [System.IO.StreamReader]::new($archive.GetEntry('info.json').Open())
+            try {
+              $manifest = $reader.ReadToEnd() | ConvertFrom-Json
+              if ($manifest.version -cne $env:VERSION) { throw 'ZIP manifest version does not match the tag.' }
+            } finally {
+              $reader.Dispose()
+            }
+          } finally {
+            $archive.Dispose()
+          }
+          Write-Host "ZIP: $((Get-Item -LiteralPath $zip).Length) bytes; SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash)"
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Upload main file version to Nexus Mods
+        id: nexus
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          # Main file group (Advanced), not the download link's file_id=14710.
+          # https://www.nexusmods.com/site/mods/3092?tab=files
+          file_id: '8740527'
+          filename: ${{ steps.package.outputs.zip }}
+          version: ${{ steps.release.outputs.version }}
+          display_name: Overcooked 2 Vortex Extension ${{ steps.release.outputs.version }}
+          category: main
+          allow_mod_manager_download: 'true'
+          primary_mod_manager_download: 'true'
+          update_mod_version: 'true'
+          archive_existing_version: 'false'
+
+      - name: Record Nexus file version
+        env:
+          VERSION_ID: ${{ steps.nexus.outputs.version_id }}
+        run: |
+          "Published to [Nexus Mods #3092](https://www.nexusmods.com/site/mods/3092?tab=files). File version ID: $env:VERSION_ID" >> $env:GITHUB_STEP_SUMMARY
