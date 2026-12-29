@@ -3,6 +3,6 @@
   "name": "Overcooked 2",
   "author": "Azhe是阿哲",
   "description": "Local game support, BepInEx plugin installation and DIYLevel map-set installation for Overcooked 2. BepInEx and DIYLevel are separate dependencies.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "gameId": 5891
 }
